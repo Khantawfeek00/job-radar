@@ -33,6 +33,8 @@ for _line in (ROOT / ".env").read_text(encoding="utf-8-sig").splitlines() if (RO
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen")
 SEEN_DAYS = 45
 # Google Jobs gives relative dates only: keep jobs up to 2 days old, dedupe handles repeats across runs
+# "10+ yrs", "10 to 12 years", "5-8 Yrs": group 1 is the lower bound the job asks for
+YEARS_RE = re.compile(r"\b(\d{1,2})\s*(?:\+|-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b", re.I)
 FRESH_RE = re.compile(r"^\s*(\d+\s+(minute|hour)s?|an?\s+(minute|hour)|[12]\s+days?|a\s+day)\s+ago", re.I)
 
 
@@ -63,7 +65,9 @@ def has_any(text, words):
 
 
 def title_ok(title, profile):
-    return has_any(title, profile["title_include"]) and not has_any(title, profile["title_exclude"])
+    asked = [int(m) for m in YEARS_RE.findall(title or "")]
+    return (has_any(title, profile["title_include"]) and not has_any(title, profile["title_exclude"])
+            and not (asked and min(asked) > profile["max_years"]))
 
 
 def job_key(company, title, location):

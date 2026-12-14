@@ -34,6 +34,14 @@ class RadarTest(unittest.TestCase):
         self.assertFalse(radar.title_ok("Software Engineering Manager", PROFILE))
         self.assertTrue(radar.title_ok("Backend Developer, Internal Tools", PROFILE))  # "intern" is a whole word only
 
+    def test_title_years_filter(self):  # max_years is 5: judged by the lower bound the title asks for
+        for t in ("Java Backend Engineer | 10+ yrs | Spring Boot", "Java Springboot only Bangalore - 10 to 12 yrs exp.",
+                  "Java Developer (6-9 Years)", "Software Engineer 7 years"):
+            self.assertFalse(radar.title_ok(t, PROFILE), t)
+        for t in ("Java Developer 3-6 years", "Software Engineer (5+ Yrs)", "Java Backend Developer",
+                  "Software Engineer II - Java 17"):
+            self.assertTrue(radar.title_ok(t, PROFILE), t)
+
     def test_to_job_prefers_workday_link(self):
         job = radar.to_job(serp("Java Developer", links=[("LinkedIn", "https://linkedin.com/jobs/1"),
                                                          ("Acme Careers", "https://acme.wd5.myworkdayjobs.com/x/job/1")]))

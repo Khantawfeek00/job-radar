@@ -1,9 +1,30 @@
 # Job radar
 
-Three times a day, GitHub Actions searches Google Jobs (via SerpApi) for fresh roles that match your resume.
-Gemini scores each role and tailors your LaTeX resume to it, and you get one email with the top matches,
-a tailored PDF for each, and apply links (Workday links are preferred and marked).
+Three times a day, GitHub Actions searches Google Jobs (via SerpApi) for fresh roles that match your resume
+and emails you the best ones with apply links (Workday links are preferred and marked).
+The free no-AI workflow ranks jobs by your resume skills; the AI workflow (run by hand) adds a Gemini fit score
+and a tailored resume PDF per job.
 You click apply and submit yourself: no bot ever logs in to a job portal, so there is nothing to ban or re-authenticate.
+
+## How it works
+
+```mermaid
+flowchart TD
+    A["GitHub Actions<br/>no AI: 09:00, 14:00, 19:00 IST<br/>AI: when you click Run workflow"] --> B["Search Google Jobs via SerpApi<br/>2 searches: search_terms in Bengaluru"]
+    B --> C{"Keep the job?<br/>posted within 2 days<br/>title words and location fit<br/>title asks at most max_years<br/>not emailed in last 45 days"}
+    C -- no --> X["Skip"]
+    C -- yes --> D{"Which workflow?"}
+    D -- "no AI (free)" --> E["Count resume skills<br/>found in the job text"]
+    E --> F["Top 10 by skill count"]
+    D -- AI --> G["Gemini: fit score 0-100,<br/>reasons, pitch, resume edits"]
+    G --> H["Keep score >= 70, top 10"]
+    H --> I["Guard edits: numbers unchanged,<br/>no new skills"]
+    I --> J["One-page tailored PDF per job"]
+    F --> K["Email digest to your Gmail"]
+    J --> K
+    K --> L["Save state/seen.json to the repo"]
+    K --> M["You open the link and apply"]
+```
 
 ## Two workflows
 
@@ -13,12 +34,14 @@ You click apply and submit yourself: no bot ever logs in to a job portal, so the
 | `job-radar (AI)` (`radar.yml`) | Run workflow only | SerpApi, Gemini, Gmail, LaTeX | Gemini fit score, pitch, tailored PDF per job |
 
 Both share `state/seen.json` and one concurrency group, so a job is emailed once whichever mode finds it.
-No-AI ranking cannot judge seniority: a "10+ yrs" role that names your skills still ranks high.
+No-AI ranking cannot judge seniority from the job text; it only drops titles that ask for more than `max_years`
+(for example "10+ yrs" when `max_years` is 5).
 
 ## Flow (AI workflow)
 
 1. Search: 2 Google Jobs searches per run (`profile.json` > `search_terms`, `search_location`).
-2. Filter, no LLM: posted within 2 days (jobs with no date are kept and scored once), title include/exclude words, location words, not seen in the last 45 days.
+2. Filter, no LLM: posted within 2 days (jobs with no date are kept and scored once), title include/exclude words,
+   title asks for at most `max_years` years ("10+ yrs", "6-9 Years"), location words, not seen in the last 45 days.
 3. Score and tailor: Gemini (`gemini-4-hydrogen`) returns a 0-100 fit score, reasons, missing keywords, a short pitch and resume edits.
    At most `max_evals` jobs per run; the rest wait for the next run.
 4. Guard: `resume/render.py` keeps only safe edits. Bullets and summary may be reworded, but every number must stay the same.
@@ -56,7 +79,7 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 ## Change what it looks for
 
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
-- Roles, locations, thresholds: `profile.json`. Each extra search term costs 90 SerpApi searches a month.
+- Roles, locations, thresholds, `max_years`: `profile.json`. Each extra search term costs 90 SerpApi searches a month.
 - Schedule: `.github/workflows/radar-basic.yml` (cron is UTC; 30 3,8,13 = 09:00, 14:00, 19:00 IST).
   Schedule only one workflow: two schedules would use 360 SerpApi searches a month, over the free 250.
 
