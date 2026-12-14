@@ -6,7 +6,55 @@ The free no-AI workflow ranks jobs by your resume skills; the AI workflow (run b
 and a tailored resume PDF per job.
 You click apply and submit yourself: no bot ever logs in to a job portal, so there is nothing to ban or re-authenticate.
 
-## How it works
+## Who does what (use cases)
+
+Round shapes are what the system does; circles are who starts it; boxes on the right are outside services.
+A dotted "include" arrow means the left use case always does the right one.
+
+```mermaid
+flowchart LR
+    you(("👤<br/>You"))
+    cron(("⏰<br/>GitHub Actions<br/>schedule"))
+    apply(["Apply on the company site<br/>using links from the email"])
+
+    subgraph sys["Job radar (GitHub repo)"]
+        direction TB
+        edit(["Edit resume and profile"])
+        basic(["Run no-AI workflow<br/>3x a day, free"])
+        ai(["Run AI workflow<br/>on demand"])
+        search(["Search fresh jobs"])
+        filter(["Filter: date, title,<br/>location, years, seen"])
+        rank(["Rank by resume skills"])
+        tailor(["Score fit and<br/>tailor resume PDF"])
+        mail(["Email digest"])
+        state(["Remember emailed jobs"])
+    end
+
+    serp[["SerpApi<br/>Google Jobs"]]
+    gemini[["Gemini"]]
+    gmail[["Gmail"]]
+
+    you --- edit
+    you --- apply
+    you --- ai
+    you --- basic
+    cron --- basic
+
+    basic -. include .-> search
+    basic -. include .-> rank
+    basic -. include .-> mail
+    ai -. include .-> search
+    ai -. include .-> tailor
+    ai -. include .-> mail
+    search -. include .-> filter
+    mail -. include .-> state
+
+    search --- serp
+    tailor --- gemini
+    mail --- gmail
+```
+
+## One run, step by step
 
 ```mermaid
 flowchart TD
