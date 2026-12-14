@@ -8,20 +8,21 @@ from unittest import mock
 import radar
 from resume import render
 
-PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text(encoding="utf-8"))
+# the search path is tested with Google Jobs on, whatever profile.json says today
+PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text(encoding="utf-8")) | {"use_serpapi": True}
 RESUME = json.loads((Path(__file__).parent / "resume" / "resume.json").read_text(encoding="utf-8"))
 
 
 def serp(title, company="Acme", location="Bengaluru, Karnataka, India", posted="5 hours ago", links=()):
     """One jobs_results item in SerpApi's Google Jobs shape."""
-    return {"title": title, "company_name": company, "location": location, "via": "LinkedIn",
+    return {"title": title, "company_name": company, "location": location, "via": "via Acme Careers",
             "description": "Java and Spring Boot.", "share_link": "https://www.google.com/search?ibp=htl;jobs",
             "detected_extensions": {"posted_at": posted},
             "job_highlights": [{"title": "Qualifications", "items": ["3+ years Java"]}],
             "apply_options": [{"title": t, "link": l} for t, l in links]}
 
 
-SERP_KEY = {"SERPAPI_API_KEY": "k"}
+SERP_KEY = {"SERPAPI_API_KEY": "k", "SHEET_WEBHOOK_URL": ""}  # tests never reach a real sheet
 
 
 class RadarTest(unittest.TestCase):
@@ -30,6 +31,9 @@ class RadarTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.sleep = mock.patch.object(radar.time, "sleep").start()
+        real_load = radar.load  # run() reads profile.json: give it the test profile (Google Jobs on)
+        mock.patch.object(radar, "load", side_effect=lambda path, default:
+                          PROFILE if path.name == "profile.json" else real_load(path, default)).start()
         self.addCleanup(mock.patch.stopall)
 
     def test_fresh(self):
@@ -57,12 +61,34 @@ class RadarTest(unittest.TestCase):
             self.assertTrue(radar.title_ok(t, PROFILE), t)
 
     def test_to_job_prefers_workday_link(self):
-        job = radar.to_job(serp("Java Developer", links=[("LinkedIn", "https://linkedin.com/jobs/1"),
-                                                         ("Acme Careers", "https://acme.wd5.myworkdayjobs.com/x/job/1")]))
+        job = radar.to_job(serp("Java Developer", links=[("Indeed", "https://in.indeed.com/jobs/1"),
+                                                         ("Acme Careers", "https://acme.wd5.myworkdayjobs.com/x/job/1")]),
+                           PROFILE["blocked_sources"])
         self.assertTrue(job["workday"])
         self.assertEqual(job["url"], "https://acme.wd5.myworkdayjobs.com/x/job/1")
         self.assertIn("3+ years Java", job["description"])
-        self.assertFalse(radar.to_job(serp("Java Developer"))["workday"])  # no apply options: share link
+        self.assertFalse(radar.to_job(serp("Java Developer"), [])["workday"])  # no apply options: share link
+
+    def test_linkedin_and_naukri_listings_dropped(self):
+        blocked = PROFILE["blocked_sources"]
+        only_blocked = serp("Java Developer", links=[("LinkedIn", "https://in.linkedin.com/jobs/view/1"),
+                                                     ("Naukri.com", "https://www.naukri.com/job-listings-1")])
+        self.assertIsNone(radar.to_job(only_blocked, blocked))
+        no_links = serp("Java Developer") | {"via": "via LinkedIn"}
+        self.assertIsNone(radar.to_job(no_links, blocked))
+        mixed = radar.to_job(serp("Java Developer", links=[("LinkedIn", "https://in.linkedin.com/jobs/view/1"),
+                                                           ("Shine", "https://www.shine.com/jobs/1")]), blocked)
+        self.assertEqual(mixed["url"], "https://www.shine.com/jobs/1")
+
+    def test_india_places_and_serpapi_switch(self):
+        places = PROFILE["career_site_locations"]
+        for loc in ("Hyderabad", "Pune, Maharashtra", "Bangalore, IND", "Gurugram, Haryana", "Remote - India"):
+            self.assertTrue(radar.has_any(loc, places), loc)
+        for loc in ("Indianapolis, IN", "Remote - US", "Singapore"):
+            self.assertFalse(radar.has_any(loc, places), loc)
+        with mock.patch.object(radar, "search_jobs") as search:
+            radar.collect(PROFILE | {"use_serpapi": False}, {}, {})
+        search.assert_not_called()
 
     def test_collect_filters_and_dedupes(self):
         results = [serp("Java Backend Developer"),
@@ -194,6 +220,30 @@ class RadarTest(unittest.TestCase):
             self.assertEqual(attachments, [])
             self.assertIn("Resume skills found (7)", radar.digest_html(jobs, attachments))
             self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 2)
+
+    def test_sheet_gets_companies_and_scored_openings(self):
+        strong = serp("Java Developer", company="Strong")
+        strong["description"] = "Java, Spring Boot, Kafka."
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x", "SHEET_TOKEN": "t"}), \
+                mock.patch.object(radar, "STATE", Path(tmp)), \
+                mock.patch.object(radar, "search_jobs", return_value=[strong]), \
+                mock.patch.object(radar, "send_digest"), \
+                mock.patch.object(radar, "http_json", return_value={"ok": True}) as post:
+            (Path(tmp) / "companies.json").write_text(json.dumps({"workday:hp|wd5|Ext": {"name": "HP", "fails": 1}}))
+            with mock.patch.object(radar, "career_site_jobs", return_value=[]):
+                radar.run(no_ai=True)
+        url, body = post.call_args.args
+        self.assertEqual((url, body["token"]), ("https://script.google.com/x", "t"))
+        self.assertEqual(body["companies"], [{"name": "HP", "platform": "Workday", "key": "workday:hp|wd5|Ext", "fails": 1,
+                                              "portal": "https://hp.wd5.myworkdayjobs.com/Ext"}])
+        [o] = body["openings"]
+        self.assertEqual((o["company"], o["score"], o["why"]), ("Strong", 3, "Java, Kafka, Spring Boot"))
+
+    def test_sheet_failure_is_not_fatal(self):
+        with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x"}), \
+                mock.patch.object(radar, "http_json", side_effect=radar.urllib.error.URLError("down")):
+            radar.sync_sheet({}, [], dt.date(2026, 12, 15))  # prints, does not raise
 
     def test_gemini_timeout_is_retried_then_quota(self):
         with mock.patch.dict(radar.os.environ, {"GEMINI_API_KEY": "k"}), \

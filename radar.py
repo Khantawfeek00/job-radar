@@ -99,15 +99,20 @@ def search_jobs(term, profile):
     return data.get("jobs_results", [])
 
 
-def to_job(r):
-    options = r.get("apply_options") or []
+def to_job(r, blocked):
+    """SerpApi result -> job, or None when every way to apply goes through a blocked source (LinkedIn, Naukri)."""
+    is_blocked = lambda o: has_any(f"{o.get('title', '')} {o.get('link', '')}", blocked)
+    all_options = r.get("apply_options") or []
+    options = [o for o in all_options if not is_blocked(o)]
+    if not options and (all_options or is_blocked({"title": r.get("via", "")})):
+        return None
     workday = [o for o in options if "myworkdayjobs.com" in (o.get("link") or "")]
     best = (workday or options or [{}])[0]
     highlights = "\n".join(f"{h.get('title', '')}: " + "; ".join(h.get("items", [])) for h in r.get("job_highlights") or [])
     return {"id": job_key(r.get("company_name", ""), r.get("title", ""), r.get("location", "")), "source": "search",
             "title": r.get("title", ""), "company": r.get("company_name", ""), "location": r.get("location", ""),
             "posted": (r.get("detected_extensions") or {}).get("posted_at", ""),
-            "via": best.get("title") or r.get("via", ""), "workday": bool(workday),
+            "via": best.get("title") or r.get("via", "").removeprefix("via ").strip(), "workday": bool(workday),
             "url": best.get("link") or r.get("share_link", ""),
             "description": (r.get("description", "") + "\n\n" + highlights).strip()}
 
@@ -218,17 +223,19 @@ def collect(profile, seen, companies, today=None):
     """Return (fresh matching jobs, ids to mark seen without evaluation). Adds career sites found in apply links."""
     today = today or dt.date.today()
     found = []
-    if os.environ.get("SERPAPI_API_KEY"):
+    if profile["use_serpapi"] and os.environ.get("SERPAPI_API_KEY"):
         for term in profile["search_terms"]:
             for r in search_jobs(term, profile):
-                found.append(to_job(r))
+                job = to_job(r, profile["blocked_sources"])
+                if job:
+                    found.append(job)
                 for o in r.get("apply_options") or []:
                     key = site_key(o.get("link"))
                     if key and key not in companies:
                         companies[key] = {"name": r.get("company_name") or key.split(":")[1], "fails": 0}
                         print(f"career site {key}: discovered")
     else:
-        print("search: SERPAPI_API_KEY not set, career sites only")
+        print("search: Google Jobs off (profile.json use_serpapi, SERPAPI_API_KEY), career sites only")
     found += career_site_jobs(profile, companies, today)
 
     jobs, done = {}, set()
@@ -348,6 +355,39 @@ def skills_found(job, terms):
     return [t for t in terms if has_any(text, [t])]
 
 
+# ---------- Google Sheet (sheets/Code.gs deployed as a web app) ----------
+PORTALS = {"greenhouse": "https://job-boards.greenhouse.io/{0}", "lever": "https://jobs.lever.co/{0}",
+           "ashby": "https://jobs.ashbyhq.com/{0}", "workday": "https://{0}.{1}.myworkdayjobs.com/{2}"}
+
+
+def sheet_rows(companies, jobs, today):
+    """Rows for the sheet: every career site, and every opening scored this run (no AI: resume skills found)."""
+    company_rows = []
+    for key, c in sorted(companies.items(), key=lambda kv: kv[1]["name"].lower()):
+        ats, _, ref = key.partition(":")
+        company_rows.append({"name": c["name"], "platform": ats.title(), "key": key, "fails": c.get("fails", 0),
+                             "portal": PORTALS[ats].format(*ref.split("|")) if ats in PORTALS else ""})
+    openings = [{"date_found": today.isoformat(), "company": j["company"], "title": j["title"], "location": j["location"],
+                 "posted": j["posted"], "source": j["via"], "url": j["url"], "id": j["id"],
+                 "score": j["eval"]["score"] if "eval" in j else len(j["skills"]),
+                 "why": "; ".join(j["eval"]["reasons"]) if "eval" in j else ", ".join(j["skills"])}
+                for j in jobs if "eval" in j or "skills" in j]
+    return company_rows, openings
+
+
+def sync_sheet(companies, jobs, today):
+    """Push to the Google Sheet when SHEET_WEBHOOK_URL is set. A failure is printed, never fatal: state is saved."""
+    url = os.environ.get("SHEET_WEBHOOK_URL")
+    if not url:
+        return
+    company_rows, openings = sheet_rows(companies, jobs, today)
+    try:
+        resp = http_json(url, {"token": os.environ.get("SHEET_TOKEN", ""), "companies": company_rows, "openings": openings})
+        print(f"sheet: {resp}")
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        print(f"sheet: update failed: {e}")
+
+
 # ---------- output ----------
 def safe_name(s):
     return re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")[:40] or "job"
@@ -443,6 +483,7 @@ def run(dry_run=False, preview=False, no_ai=False):
     STATE.mkdir(exist_ok=True)
     save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
     save(STATE / "companies.json", companies)
+    sync_sheet(companies, candidates, today)
 
 
 def evaluate_all(candidates, done, resume, profile):

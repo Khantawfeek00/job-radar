@@ -5,9 +5,13 @@ Jobs come from two sources:
 
 - **Company career sites (free, no key, no quota):** the public job feeds of companies on Greenhouse, Lever, Ashby
   and Workday, listed in `state/companies.json` (41 to start, each checked to have openings in India).
-- **Google Jobs via SerpApi (optional):** searches across job boards too. Every Greenhouse, Lever, Ashby or Workday apply
-  link it returns adds that company to `state/companies.json`, so the free list grows by itself.
-  Without `SERPAPI_API_KEY` the radar uses career sites only.
+- **Google Jobs via SerpApi (off for now):** searches across job boards too. Every Greenhouse, Lever, Ashby or Workday
+  apply link it returns adds that company to `state/companies.json`, so the free list grows by itself. LinkedIn and
+  Naukri listings are dropped (`blocked_sources`). The code stays; set `"use_serpapi": true` in `profile.json`
+  and add the `SERPAPI_API_KEY` secret to turn it on.
+
+Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities). Every run can also update a
+Google Sheet: a **Companies** tab with each career portal, and an **Openings** tab grouped by day and company.
 
 The free no-AI workflow ranks jobs by your resume skills; the AI workflow (run by hand) adds a Gemini fit score
 and a tailored resume PDF per job.
@@ -27,20 +31,21 @@ sequenceDiagram
     participant Serp as SerpApi<br/>Google Jobs
     participant Gem as Gemini
     participant Mail as Gmail
+    participant Sheet as Google Sheet
 
     Note over You,GA: no AI: runs by itself at 09:00, 14:00, 19:00 IST<br/>AI: runs only when you click Run workflow
     You->>GA: Run workflow (optional for no AI)
     GA->>Repo: read seen.json, companies.json, profile.json, resume.json
-    opt SERPAPI_API_KEY set
-        GA->>Serp: 2 searches (search_terms in Bengaluru)
-        Serp-->>GA: job listings
+    opt use_serpapi true (off for now)
+        GA->>Serp: 2 searches (search_terms in India)
+        Serp-->>GA: job listings, LinkedIn and Naukri dropped
         GA->>GA: add career sites found in apply links to companies.json
     end
     loop each company in companies.json, 1 second apart
         GA->>Sites: read public job feed (no key)
         Sites-->>GA: all openings
     end
-    Note over GA: keep a job only if: posted in the last 2 days (career sites: 7),<br/>title fits, India location, title asks at most max_years,<br/>not emailed in the last 45 days
+    Note over GA: keep a job only if: posted in the last 2 days (career sites: 7),<br/>title fits, located in India, title asks at most max_years,<br/>not emailed in the last 45 days
     GA->>Sites: fetch full description of kept jobs only
 
     alt no-AI workflow (free)
@@ -57,6 +62,9 @@ sequenceDiagram
     GA->>Mail: send digest (AI: with tailored PDFs)
     Mail-->>You: email with apply links
     GA->>Repo: commit seen.json and companies.json (only after the email is sent)
+    opt SHEET_WEBHOOK_URL set
+        GA->>Sheet: Companies tab + today's openings
+    end
     You->>You: open a link and apply on the company site
 ```
 
@@ -87,6 +95,24 @@ No-AI ranking cannot judge seniority from the job text; it only drops titles tha
 6. Email: the top `top_n` jobs with score >= `min_score`, sent to your own Gmail.
 7. State: `state/seen.json` is committed back to the repo, only after the email is sent.
 
+## Google Sheet (optional)
+
+`sheets/Code.gs` turns a Google Sheet into a small endpoint the radar posts to after each run. No Google Cloud project,
+no service account: the script runs as you, inside your sheet.
+
+1. Create a Google Sheet (any name). Extensions > Apps Script. Replace `Code.gs` with this repo's `sheets/Code.gs`. Save.
+2. Project Settings (gear) > Script properties > Add: `RADAR_TOKEN` = a long random string (a password only the radar knows).
+3. Deploy > New deployment > type **Web app**. Execute as: **Me**. Who has access: **Anyone**. Deploy, allow access,
+   copy the web app URL (`https://script.google.com/macros/s/.../exec`).
+   "Anyone" only means the URL needs no Google sign-in; every request without the right token is refused.
+4. Repo secrets: `SHEET_WEBHOOK_URL` = that URL, `SHEET_TOKEN` = the same random string.
+
+Each run then rewrites the **Companies** tab (company, platform, career portal link, feed key, failed runs) and adds
+the run's scored openings to the **Openings** tab: date found, company, title, location, posted, source, score, why,
+apply link, job ID. Rows are sorted newest day first, then company, then score. A job found again updates its row.
+Add your own columns (for example "Applied") to the right of "Job ID": they stay with their row.
+Score is resume skills found (no AI) or the Gemini fit score (AI). If the sheet is unreachable the run still succeeds.
+
 ## Setup (one time)
 
 1. Create a **private** GitHub repo and push this folder to it.
@@ -96,7 +122,8 @@ No-AI ranking cannot judge seniority from the job text; it only drops titles tha
    - Gemini: create an API key in Google AI Studio. `gemini-4-hydrogen` has a free tier; `gemini-4-neon` needs billing (set `GEMINI_MODEL` to switch).
    - Gmail: turn on 2-Step Verification, then create an App Password (Google Account > Security > App passwords).
 3. Repo > Settings > Secrets and variables > Actions > New repository secret:
-   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`, and optionally `SERPAPI_API_KEY`, `GEMINI_API_KEY`.
+   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`, and optionally `GEMINI_API_KEY`,
+   `SHEET_WEBHOOK_URL` + `SHEET_TOKEN` (Google Sheet), `SERPAPI_API_KEY` (only with `use_serpapi`).
    Optional variable `GEMINI_MODEL` to switch models.
 4. Actions tab > job-radar (no AI) > Run workflow, to test once by hand. `GEMINI_API_KEY` is needed only for the AI workflow.
 
@@ -117,7 +144,8 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 ## Change what it looks for
 
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
-- Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`: `profile.json`.
+- Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `use_serpapi`,
+  `blocked_sources`: `profile.json`.
   Each extra search term costs 90 SerpApi searches a month (and 1 more request per Workday site per run).
 - Companies: `state/companies.json`. Add one by hand with the key from its apply link: `greenhouse:<slug>`
   (boards.greenhouse.io/<slug>), `lever:<slug>` (jobs.lever.co/<slug>), `ashby:<slug>` (jobs.ashbyhq.com/<slug>),

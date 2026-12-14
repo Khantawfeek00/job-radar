@@ -1,6 +1,6 @@
 name: job-radar (no AI)
 
-# free mode: no Gemini, no LaTeX. Reads company career sites (and SerpApi if SERPAPI_API_KEY is set),
+# free mode: no Gemini, no LaTeX. Reads company career sites (and Google Jobs via SerpApi if turned on in profile.json),
 # ranks jobs by resume skills found in the job text and emails the list.
 on:
   schedule:
@@ -30,9 +30,11 @@ jobs:
 
       - name: Run radar
         env:
-          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}   # used only if profile.json use_serpapi is true
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}   # optional: Google Sheet sync
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
         run: python radar.py --no-ai
 
       - name: Save state
