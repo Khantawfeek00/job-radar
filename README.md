@@ -6,72 +6,42 @@ The free no-AI workflow ranks jobs by your resume skills; the AI workflow (run b
 and a tailored resume PDF per job.
 You click apply and submit yourself: no bot ever logs in to a job portal, so there is nothing to ban or re-authenticate.
 
-## Who does what (use cases)
+## How it works
 
-Round shapes are what the system does; circles are who starts it; boxes on the right are outside services.
-A dotted "include" arrow means the left use case always does the right one.
+Read top to bottom: each arrow is one step of a run, numbered in order. The `alt` box shows where the two workflows differ.
 
 ```mermaid
-flowchart LR
-    you(("👤<br/>You"))
-    cron(("⏰<br/>GitHub Actions<br/>schedule"))
-    apply(["Apply on the company site<br/>using links from the email"])
+sequenceDiagram
+    autonumber
+    actor You
+    participant GA as GitHub Actions<br/>radar.py
+    participant Repo as Repo<br/>state/seen.json
+    participant Serp as SerpApi<br/>Google Jobs
+    participant Gem as Gemini
+    participant Mail as Gmail
 
-    subgraph sys["Job radar (GitHub repo)"]
-        direction TB
-        edit(["Edit resume and profile"])
-        basic(["Run no-AI workflow<br/>3x a day, free"])
-        ai(["Run AI workflow<br/>on demand"])
-        search(["Search fresh jobs"])
-        filter(["Filter: date, title,<br/>location, years, seen"])
-        rank(["Rank by resume skills"])
-        tailor(["Score fit and<br/>tailor resume PDF"])
-        mail(["Email digest"])
-        state(["Remember emailed jobs"])
+    Note over You,GA: no AI: runs by itself at 09:00, 14:00, 19:00 IST<br/>AI: runs only when you click Run workflow
+    You->>GA: Run workflow (optional for no AI)
+    GA->>Repo: read seen.json, profile.json, resume.json
+    GA->>Serp: 2 searches (search_terms in Bengaluru)
+    Serp-->>GA: job listings
+    Note over GA: keep a job only if: posted in the last 2 days,<br/>title and location fit, title asks at most max_years,<br/>not emailed in the last 45 days
+
+    alt no-AI workflow (free)
+        GA->>GA: count resume skills in each job text, keep top 10
+    else AI workflow
+        loop each job, at most max_evals (6)
+            GA->>Gem: resume + job description
+            Gem-->>GA: fit score, reasons, pitch, resume edits
+        end
+        GA->>GA: keep score 70 or more, top 10
+        GA->>GA: guard edits, build a one-page PDF per job
     end
 
-    serp[["SerpApi<br/>Google Jobs"]]
-    gemini[["Gemini"]]
-    gmail[["Gmail"]]
-
-    you --- edit
-    you --- apply
-    you --- ai
-    you --- basic
-    cron --- basic
-
-    basic -. include .-> search
-    basic -. include .-> rank
-    basic -. include .-> mail
-    ai -. include .-> search
-    ai -. include .-> tailor
-    ai -. include .-> mail
-    search -. include .-> filter
-    mail -. include .-> state
-
-    search --- serp
-    tailor --- gemini
-    mail --- gmail
-```
-
-## One run, step by step
-
-```mermaid
-flowchart TD
-    A["GitHub Actions<br/>no AI: 09:00, 14:00, 19:00 IST<br/>AI: when you click Run workflow"] --> B["Search Google Jobs via SerpApi<br/>2 searches: search_terms in Bengaluru"]
-    B --> C{"Keep the job?<br/>posted within 2 days<br/>title words and location fit<br/>title asks at most max_years<br/>not emailed in last 45 days"}
-    C -- no --> X["Skip"]
-    C -- yes --> D{"Which workflow?"}
-    D -- "no AI (free)" --> E["Count resume skills<br/>found in the job text"]
-    E --> F["Top 10 by skill count"]
-    D -- AI --> G["Gemini: fit score 0-100,<br/>reasons, pitch, resume edits"]
-    G --> H["Keep score >= 70, top 10"]
-    H --> I["Guard edits: numbers unchanged,<br/>no new skills"]
-    I --> J["One-page tailored PDF per job"]
-    F --> K["Email digest to your Gmail"]
-    J --> K
-    K --> L["Save state/seen.json to the repo"]
-    K --> M["You open the link and apply"]
+    GA->>Mail: send digest (AI: with tailored PDFs)
+    Mail-->>You: email with apply links
+    GA->>Repo: commit seen.json (only after the email is sent)
+    You->>You: open a link and apply on the company site
 ```
 
 ## Two workflows
