@@ -407,7 +407,8 @@ def sync_sheet(companies, jobs, today, required):
         return
     company_rows, openings = sheet_rows(companies, jobs, today)
     try:
-        resp = http_json(url, {"token": os.environ.get("SHEET_TOKEN", ""), "companies": company_rows, "openings": openings})
+        resp = http_json(url, {"token": os.environ.get("SHEET_TOKEN", ""), "companies": company_rows, "openings": openings},
+                         timeout=300)  # the script rebuilds the day groups each run; Apps Script allows up to 6 minutes
         if not (isinstance(resp, dict) and resp.get("ok")):
             raise ValueError(f"sheet refused the update: {resp}")
         print(f"sheet: {resp}")

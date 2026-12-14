@@ -139,7 +139,11 @@ no service account: the script runs as you, inside your sheet.
 
 Each run then rewrites the **Companies** tab (company, platform, career portal link, feed key, failed runs) and adds
 the run's scored openings to the **Openings** tab: date found, company, title, location, posted, source, score, why,
-apply link, job ID. Rows are sorted newest day first, then company, then score. A job found again updates its row.
+apply link, job ID. Rows are sorted newest day first, then company, then score. Each day starts with a header row
+("2026-12-15 · 11 openings") and its rows form a group: click the -/+ next to the header to fold or unfold that day.
+Headers and groups are rebuilt every run, so folded days open again. A job found again updates its row and keeps its first date.
+After changing `sheets/Code.gs`, paste it into Apps Script again and deploy a new version (Deploy > Manage deployments >
+edit > Version: New version); the URL stays the same.
 Status (new rows start as "To apply"), Outcome and Notes are yours: dropdowns, never overwritten, kept with their row.
 Score is the shortlist score; "Why" holds its band, gaps and knock-outs (and the Gemini fit, after an AI run).
 If the sheet is not set up or unreachable, the no-AI run fails before saving state, so its jobs come back next run;
