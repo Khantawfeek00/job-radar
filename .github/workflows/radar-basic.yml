@@ -1,6 +1,7 @@
 name: job-radar (no AI)
 
-# free mode: no Gemini, no LaTeX. Ranks jobs by resume skills found in the job text and emails the list.
+# free mode: no Gemini, no LaTeX. Reads company career sites (and SerpApi if SERPAPI_API_KEY is set),
+# ranks jobs by resume skills found in the job text and emails the list.
 on:
   schedule:
     - cron: "30 3,8,13 * * *"   # 09:00, 14:00, 19:00 IST (cron is UTC)
@@ -16,7 +17,7 @@ concurrency:
 jobs:
   radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20           # about 1 second per career site; the list grows over time
     steps:
       - uses: actions/checkout@v4
 

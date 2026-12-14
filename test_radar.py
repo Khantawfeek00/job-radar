@@ -21,12 +21,26 @@ def serp(title, company="Acme", location="Bengaluru, Karnataka, India", posted="
             "apply_options": [{"title": t, "link": l} for t, l in links]}
 
 
+SERP_KEY = {"SERPAPI_API_KEY": "k"}
+
+
 class RadarTest(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(radar.os.environ, SERP_KEY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sleep = mock.patch.object(radar.time, "sleep").start()
+        self.addCleanup(mock.patch.stopall)
+
     def test_fresh(self):
         for s in ("5 hours ago", "an hour ago", "30 minutes ago", "1 day ago", "a day ago", "2 days ago"):
             self.assertTrue(radar.is_fresh(s), s)
         for s in ("3 days ago", "12 days ago", "30+ days ago", ""):
             self.assertFalse(radar.is_fresh(s), s)
+        today = dt.date(2026, 12, 14)
+        self.assertTrue(radar.is_fresh("2026-12-12", today))
+        self.assertFalse(radar.is_fresh("2026-12-11", today))
+        self.assertTrue(radar.is_fresh("2026-12-07", today, days=7))
 
     def test_title_filter(self):
         self.assertTrue(radar.title_ok("Senior Software Engineer - Java", PROFILE))
@@ -60,9 +74,74 @@ class RadarTest(unittest.TestCase):
                    serp("Software Engineer", company="NoDate", posted="")]                # undated: kept
         seen = {radar.job_key("Seen", "Software Engineer", "Bengaluru, Karnataka, India"): "2026-12-13"}
         with mock.patch.object(radar, "search_jobs", return_value=results):
-            jobs, done = radar.collect(PROFILE, seen)
+            jobs, done = radar.collect(PROFILE, seen, {})
         self.assertEqual([j["company"] for j in jobs], ["Acme", "NoDate"])
         self.assertEqual(len(done), 2)  # manager + wrong location: never sent to Gemini again
+
+    def test_site_key_from_apply_links(self):
+        self.assertEqual(radar.site_key("https://job-boards.greenhouse.io/stripe/jobs/123"), "greenhouse:stripe")
+        self.assertEqual(radar.site_key("https://boards.greenhouse.io/embed/job_app?for=okta&token=1"), "greenhouse:okta")
+        self.assertEqual(radar.site_key("https://jobs.lever.co/meesho/abc-123"), "lever:meesho")
+        self.assertEqual(radar.site_key("https://jobs.ashbyhq.com/openai/xyz"), "ashby:openai")
+        self.assertEqual(radar.site_key("https://hp.wd5.myworkdayjobs.com/en-US/ExternalCareerSite/job/Bengaluru/X_1"),
+                         "workday:hp|wd5|ExternalCareerSite")
+        self.assertEqual(radar.site_key("https://motorolasolutions.wd5.myworkdayjobs.com/Careers/job/X"),
+                         "workday:motorolasolutions|wd5|Careers")
+        self.assertIsNone(radar.site_key("https://www.shine.com/jobs/1"))
+
+    def test_workday_date(self):
+        today = dt.date(2026, 12, 14)
+        self.assertEqual(radar.workday_date("Posted Today", today), "2026-12-14")
+        self.assertEqual(radar.workday_date("Posted Yesterday", today), "2026-12-13")
+        self.assertEqual(radar.workday_date("Posted 3 Days Ago", today), "2026-12-11")
+        self.assertEqual(radar.workday_date("Posted 30+ Days Ago", today), "2026-11-14")
+        self.assertEqual(radar.workday_date("", today), "")
+
+    def test_career_sites_filter_describe_and_drop(self):
+        today = dt.date(2026, 12, 14)
+        feeds = {
+            "https://boards-api.greenhouse.io/v1/boards/acme/jobs": {"jobs": [
+                {"id": 1, "title": "Java Backend Engineer", "location": {"name": "Bengaluru, India"},
+                 "first_published": "2026-12-13T10:00:00-05:00", "absolute_url": "https://acme.com/jobs?gh_jid=1"},
+                {"id": 2, "title": "Java Backend Engineer", "location": {"name": "Remote - US"},       # wrong place
+                 "first_published": "2026-12-13T10:00:00-05:00", "absolute_url": "https://acme.com/jobs?gh_jid=2"},
+                {"id": 3, "title": "Software Engineer", "location": {"name": "Bangalore"},          # stale
+                 "first_published": "2026-11-01T10:00:00-05:00", "absolute_url": "https://acme.com/jobs?gh_jid=3"}]},
+            "https://boards-api.greenhouse.io/v1/boards/acme/jobs/1": {"content": "&lt;p&gt;Java &amp;amp; Kafka&lt;/p&gt;"},
+            "https://wd.wd5.myworkdayjobs.com/wday/cxs/wd/Ext/jobs": {"jobPostings": [
+                {"title": "Software Engineer", "locationsText": "2 Locations", "postedOn": "Posted Today",
+                 "externalPath": "/job/x/SE_1"}]},
+            "https://wd.wd5.myworkdayjobs.com/wday/cxs/wd/Ext/job/x/SE_1": {"jobPostingInfo": {
+                "location": "Hyderabad, India", "additionalLocations": ["Bengaluru, India"], "jobDescription": "<b>Spring</b>"}},
+        }
+        def fake(url, body=None, *a, **k):
+            if "dead" in url:
+                raise radar.urllib.error.HTTPError(url, 429, "blocked", {}, None)
+            return feeds[url]
+        companies = {"greenhouse:acme": {"name": "Acme", "fails": 0}, "workday:wd|wd5|Ext": {"name": "WD", "fails": 0},
+                     "lever:dead": {"name": "Dead", "fails": 2}}
+        with mock.patch.dict(radar.os.environ, {"SERPAPI_API_KEY": ""}), \
+                mock.patch.object(radar, "search_jobs") as search, mock.patch.object(radar, "http_json", side_effect=fake):
+            jobs, done = radar.collect(PROFILE, {}, companies, today)
+        search.assert_not_called()                                   # no SerpApi key: career sites only
+        self.assertEqual(sorted(j["company"] for j in jobs), ["Acme", "WD"])
+        acme = next(j for j in jobs if j["company"] == "Acme")
+        self.assertEqual(acme["description"], "Java & Kafka")
+        self.assertNotIn("detail", acme)
+        wd = next(j for j in jobs if j["company"] == "WD")
+        self.assertEqual(wd["location"], "Hyderabad, India; Bengaluru, India")
+        self.assertTrue(wd["workday"])
+        self.assertEqual(done, set())                                # career-site rejects are not stored
+        self.assertNotIn("lever:dead", companies)                    # third failed run: dropped
+
+    def test_search_links_add_career_sites(self):
+        r = serp("Java Developer", links=[("Acme", "https://jobs.lever.co/acme/1"), ("Shine", "https://shine.com/1")])
+        companies = {}
+        with mock.patch.object(radar, "search_jobs", return_value=[r]), \
+                mock.patch.object(radar, "http_json", return_value=[]) as feed:  # new site is polled in the same run
+            radar.collect(PROFILE, {}, companies)
+        feed.assert_called_once_with("https://api.lever.co/v0/postings/acme?mode=json")
+        self.assertEqual(companies, {"lever:acme": {"name": "Acme", "fails": 0}})
 
     def test_state_not_saved_when_email_fails(self):
         evaluation = {"score": 90, "reasons": ["fit"], "missing_keywords": [], "pitch": "p",

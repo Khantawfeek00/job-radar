@@ -1,10 +1,13 @@
-"""Job radar: find fresh jobs that fit the resume (Google Jobs via SerpApi), tailor the resume per job, email a digest.
+"""Job radar: find fresh jobs that fit the resume, tailor the resume per job, email a digest.
 
-  python radar.py             full run (needs SERPAPI_API_KEY, GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD)
-  python radar.py --dry-run   needs SERPAPI_API_KEY only; no Gemini, no email, no state writes; prints fresh matches
+Job sources: company career sites listed in state/companies.json (free public feeds, no key, no quota) and,
+when SERPAPI_API_KEY is set, Google Jobs via SerpApi, whose apply links also add new companies to that list.
+
+  python radar.py             full run (needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD; SERPAPI_API_KEY optional)
+  python radar.py --dry-run   no Gemini, no email, no state writes; prints fresh matches
   python radar.py --preview   full run, but the email goes to out/digest.html instead of Gmail and no state is saved
   python radar.py --no-ai     no Gemini, no PDFs: rank by resume skills found in the job text, email the list
-                              (needs SERPAPI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD; combines with --preview)
+                              (needs GMAIL_USER, GMAIL_APP_PASSWORD; combines with --preview)
 """
 import datetime as dt
 import html
@@ -50,12 +53,16 @@ def save(path, data):
 def http_json(url, body=None, headers=None, timeout=60):
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
                                  method="GET" if body is None else "POST",
-                                 headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})})
+                                 headers={"Content-Type": "application/json", "Accept": "application/json",
+                                          "User-Agent": "Mozilla/5.0 (compatible; job-radar/1.0)", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
 
-def is_fresh(posted_at):
+def is_fresh(posted_at, today=None, days=2):
+    """Google Jobs gives "5 hours ago" (fresh = up to 2 days); career sites give a date ("2026-12-14")."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", posted_at or ""):
+        return dt.date.fromisoformat(posted_at) >= (today or dt.date.today()) - dt.timedelta(days=days)
     return bool(FRESH_RE.search(posted_at or ""))
 
 
@@ -83,8 +90,7 @@ def prune_seen(seen, today):
 # ---------- job source: Google Jobs via SerpApi ----------
 def search_jobs(term, profile):
     q = urllib.parse.urlencode({"engine": "google_jobs", "q": term, "location": profile["search_location"],
-                                "gl": "in", "hl": "en",
-                                "api_key": os.environ.get("SERPAPI_API_KEY") or sys.exit("SERPAPI_API_KEY missing: set it in .env")})
+                                "gl": "in", "hl": "en", "api_key": os.environ["SERPAPI_API_KEY"]})
     data = http_json(f"https://serpapi.com/search?{q}")
     if "error" in data:
         if "hasn't returned any results" in data["error"]:
@@ -98,7 +104,7 @@ def to_job(r):
     workday = [o for o in options if "myworkdayjobs.com" in (o.get("link") or "")]
     best = (workday or options or [{}])[0]
     highlights = "\n".join(f"{h.get('title', '')}: " + "; ".join(h.get("items", [])) for h in r.get("job_highlights") or [])
-    return {"id": job_key(r.get("company_name", ""), r.get("title", ""), r.get("location", "")),
+    return {"id": job_key(r.get("company_name", ""), r.get("title", ""), r.get("location", "")), "source": "search",
             "title": r.get("title", ""), "company": r.get("company_name", ""), "location": r.get("location", ""),
             "posted": (r.get("detected_extensions") or {}).get("posted_at", ""),
             "via": best.get("title") or r.get("via", ""), "workday": bool(workday),
@@ -106,19 +112,151 @@ def to_job(r):
             "description": (r.get("description", "") + "\n\n" + highlights).strip()}
 
 
-def collect(profile, seen):
-    """Return (fresh matching jobs, ids to mark seen without evaluation)."""
+# ---------- job source: company career sites (public feeds, no key, no quota) ----------
+SITE_PAUSE = 1.0  # seconds between career-site requests: polite, and keeps the runner's IP unremarkable
+MAX_FAILS = 3     # a site that fails this many runs in a row (gone, or blocks scripts) is dropped from the list
+MULTI_LOC = re.compile(r"^\d+ Locations$")  # Workday list text; the real places come with the job's details
+SITE_LINKS = [  # apply-link pattern -> companies.json key
+    (re.compile(r"(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_app\?for=)?([\w-]+)"), "greenhouse:{0}"),
+    (re.compile(r"jobs\.lever\.co/([\w.-]+)"), "lever:{0}"),
+    (re.compile(r"jobs\.ashbyhq\.com/([\w.-]+)"), "ashby:{0}"),
+    (re.compile(r"([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)"), "workday:{0}|{1}|{2}"),
+]
+
+
+def site_key(url):
+    for rx, fmt in SITE_LINKS:
+        m = rx.search(url or "")
+        if m:
+            return fmt.format(*m.groups())
+    return None
+
+
+def strip_html(s):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(s or "")))).strip()
+
+
+def workday_date(posted_on, today):
+    """"Posted Today" / "Posted Yesterday" / "Posted 3 Days Ago" / "Posted 30+ Days Ago" -> ISO date."""
+    m = re.search(r"(\d+)\+? Days? Ago", posted_on or "")
+    days = 0 if "Today" in (posted_on or "") else 1 if "Yesterday" in (posted_on or "") else int(m.group(1)) if m else None
+    return "" if days is None else (today - dt.timedelta(days=days)).isoformat()
+
+
+def site_job(company, title, location, posted, url, via, description="", detail=None):
+    job = {"id": job_key(company, title, location), "source": "site", "title": title, "company": company,
+           "location": location, "posted": posted, "via": via, "workday": via == "Workday", "url": url,
+           "description": description}
+    if detail:
+        job["detail"] = detail  # description (and Workday places) fetched only if the job passes the filters
+    return job
+
+
+def site_jobs(key, name, profile, today):
+    ats, _, ref = key.partition(":")
+    if ats == "greenhouse":
+        return [site_job(name, j["title"], (j.get("location") or {}).get("name", ""),
+                         (j.get("first_published") or j.get("updated_at") or "")[:10], j["absolute_url"], "Greenhouse",
+                         detail=f"https://boards-api.greenhouse.io/v1/boards/{ref}/jobs/{j['id']}")
+                for j in http_json(f"https://boards-api.greenhouse.io/v1/boards/{ref}/jobs")["jobs"]]
+    if ats == "lever":
+        return [site_job(name, j["text"], (j.get("categories") or {}).get("location") or "",
+                         dt.datetime.fromtimestamp(j["createdAt"] / 1000, dt.timezone.utc).date().isoformat(),
+                         j["hostedUrl"], "Lever",
+                         description=" ".join([j.get("descriptionPlain", "")] +
+                                              [f"{li.get('text', '')}: {strip_html(li.get('content'))}" for li in j.get("lists", [])]))
+                for j in http_json(f"https://api.lever.co/v0/postings/{ref}?mode=json")]
+    if ats == "ashby":
+        return [site_job(name, j["title"],
+                         "; ".join([j.get("location") or ""] + [x.get("location", "") for x in j.get("secondaryLocations") or []]),
+                         (j.get("publishedAt") or "")[:10], j["jobUrl"], "Ashby", description=j.get("descriptionPlain", ""))
+                for j in http_json(f"https://api.ashbyhq.com/posting-api/job-board/{ref}")["jobs"]]
+    if ats == "workday":
+        tenant, wd, site = ref.split("|")
+        base, jobs = f"https://{tenant}.{wd}.myworkdayjobs.com", {}
+        for term in profile["search_terms"]:  # big tenants list thousands of jobs: ask Workday's own search instead
+            data = http_json(f"{base}/wday/cxs/{tenant}/{site}/jobs",
+                             {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": term})
+            for j in data.get("jobPostings", []):
+                jobs[j["externalPath"]] = site_job(name, j["title"], j.get("locationsText", ""),
+                                                   workday_date(j.get("postedOn"), today), f"{base}/{site}{j['externalPath']}",
+                                                   "Workday", detail=f"{base}/wday/cxs/{tenant}/{site}{j['externalPath']}")
+            time.sleep(SITE_PAUSE)
+        return list(jobs.values())
+    raise ValueError(f"unknown career site {key!r}")
+
+
+def describe(job):
+    """Fill in the description (and, for Workday, every location) from the job's detail feed."""
+    d = http_json(job.pop("detail"))
+    if "jobPostingInfo" in d:  # Workday
+        info = d["jobPostingInfo"]
+        job["location"] = "; ".join([info.get("location") or ""] + (info.get("additionalLocations") or []))
+        job["description"] = strip_html(info.get("jobDescription"))
+    else:  # Greenhouse
+        job["description"] = strip_html(d.get("content"))
+
+
+def career_site_jobs(profile, companies, today):
+    jobs = []
+    for key, c in sorted(companies.items()):
+        try:
+            jobs += site_jobs(key, c["name"], profile, today)
+            c["fails"] = 0
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:  # one bad site never stops the run
+            c["fails"] = c.get("fails", 0) + 1
+            print(f"career site {key}: {e} (failed {c['fails']}/{MAX_FAILS} runs)")
+        time.sleep(SITE_PAUSE)
+    for key in [k for k, c in companies.items() if c.get("fails", 0) >= MAX_FAILS]:
+        print(f"career site {key}: dropped")
+        del companies[key]
+    return jobs
+
+
+# ---------- pipeline: gather, filter ----------
+def collect(profile, seen, companies, today=None):
+    """Return (fresh matching jobs, ids to mark seen without evaluation). Adds career sites found in apply links."""
+    today = today or dt.date.today()
+    found = []
+    if os.environ.get("SERPAPI_API_KEY"):
+        for term in profile["search_terms"]:
+            for r in search_jobs(term, profile):
+                found.append(to_job(r))
+                for o in r.get("apply_options") or []:
+                    key = site_key(o.get("link"))
+                    if key and key not in companies:
+                        companies[key] = {"name": r.get("company_name") or key.split(":")[1], "fails": 0}
+                        print(f"career site {key}: discovered")
+    else:
+        print("search: SERPAPI_API_KEY not set, career sites only")
+    found += career_site_jobs(profile, companies, today)
+
     jobs, done = {}, set()
-    for term in profile["search_terms"]:
-        for r in search_jobs(term, profile):
-            job = to_job(r)
-            # no posted date: keep it; seen.json makes sure it is scored only once
-            if job["id"] in seen or job["id"] in jobs or (job["posted"] and not is_fresh(job["posted"])):
+    for job in found:
+        search = job["source"] == "search"
+        # career-site jobs are not reposted daily, so they get a wider window; seen.json still stops repeats
+        days = 2 if search else profile["career_site_days"]
+        # no posted date: keep it; seen.json makes sure it is scored only once
+        if job["id"] in seen or job["id"] in jobs or (job["posted"] and not is_fresh(job["posted"], today, days)):
+            continue
+        # Google Jobs is searched in India already; career sites list the whole world
+        places = profile["locations"] if search else profile["career_site_locations"]
+        ok = title_ok(job["title"], profile) and (has_any(job["location"], places) or
+                                                   ("detail" in job and MULTI_LOC.match(job["location"])))
+        if ok and "detail" in job:
+            try:
+                describe(job)
+            except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
+                print(f"describe {job['id']}: {e}; retried next run")
                 continue
-            if title_ok(job["title"], profile) and has_any(job["location"], profile["locations"]):
-                jobs[job["id"]] = job
-            else:
-                done.add(job["id"])
+            finally:
+                time.sleep(SITE_PAUSE)
+            ok = has_any(job["location"], places)
+        if ok:
+            jobs[job["id"]] = job
+        elif search:
+            done.add(job["id"])  # never look at it again; career-site rejects are free to re-check, so not stored
+    print(f"collect: {len(found)} listings, {len(jobs)} fresh matching jobs, {len(companies)} career sites")
     return list(jobs.values()), done
 
 
@@ -267,9 +405,9 @@ def run(dry_run=False, preview=False, no_ai=False):
     resume = load(ROOT / "resume" / "resume.json", None)
     today = dt.date.today()
     seen = prune_seen(load(STATE / "seen.json", {}), today)
+    companies = load(STATE / "companies.json", {})
 
-    candidates, done = collect(profile, seen)
-    print(f"collect: {len(candidates)} fresh matching jobs from {len(profile['search_terms'])} searches")
+    candidates, done = collect(profile, seen, companies, today)
     if dry_run:
         for j in candidates:
             print(f"  {j['title']} | {j['company']} | {j['location']} | {j['posted']} | {j['via']} | {j['url']}")
@@ -304,6 +442,7 @@ def run(dry_run=False, preview=False, no_ai=False):
     # state only after the email went out, so a failed send retries these jobs next run
     STATE.mkdir(exist_ok=True)
     save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
+    save(STATE / "companies.json", companies)
 
 
 def evaluate_all(candidates, done, resume, profile):

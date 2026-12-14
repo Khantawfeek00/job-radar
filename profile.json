@@ -45,5 +45,11 @@
   "min_score": 70,
   "top_n": 10,
   "max_evals": 6,
-  "max_years": 5
+  "max_years": 5,
+  "career_site_locations": [
+    "bengaluru",
+    "bangalore",
+    "india"
+  ],
+  "career_site_days": 7
 }

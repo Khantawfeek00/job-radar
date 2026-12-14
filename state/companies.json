@@ -1,0 +1,166 @@
+{
+ "ashby:atlan": {
+  "fails": 0,
+  "name": "Atlan"
+ },
+ "ashby:composio": {
+  "fails": 0,
+  "name": "Composio"
+ },
+ "ashby:notion": {
+  "fails": 0,
+  "name": "Notion"
+ },
+ "ashby:openai": {
+  "fails": 0,
+  "name": "OpenAI"
+ },
+ "ashby:sarvam": {
+  "fails": 0,
+  "name": "Sarvam AI"
+ },
+ "greenhouse:6sense": {
+  "fails": 0,
+  "name": "6sense"
+ },
+ "greenhouse:airbnb": {
+  "fails": 0,
+  "name": "Airbnb"
+ },
+ "greenhouse:coinbase": {
+  "fails": 0,
+  "name": "Coinbase"
+ },
+ "greenhouse:databricks": {
+  "fails": 0,
+  "name": "Databricks"
+ },
+ "greenhouse:datadog": {
+  "fails": 0,
+  "name": "Datadog"
+ },
+ "greenhouse:druva": {
+  "fails": 0,
+  "name": "Druva"
+ },
+ "greenhouse:elastic": {
+  "fails": 0,
+  "name": "Elastic"
+ },
+ "greenhouse:flexport": {
+  "fails": 0,
+  "name": "Flexport"
+ },
+ "greenhouse:gitlab": {
+  "fails": 0,
+  "name": "GitLab"
+ },
+ "greenhouse:groww": {
+  "fails": 0,
+  "name": "Groww"
+ },
+ "greenhouse:hackerrank": {
+  "fails": 0,
+  "name": "HackerRank"
+ },
+ "greenhouse:inmobi": {
+  "fails": 0,
+  "name": "InMobi"
+ },
+ "greenhouse:mongodb": {
+  "fails": 0,
+  "name": "MongoDB"
+ },
+ "greenhouse:netskope": {
+  "fails": 0,
+  "name": "Netskope"
+ },
+ "greenhouse:newrelic": {
+  "fails": 0,
+  "name": "New Relic"
+ },
+ "greenhouse:observeai": {
+  "fails": 0,
+  "name": "Observe.AI"
+ },
+ "greenhouse:okta": {
+  "fails": 0,
+  "name": "Okta"
+ },
+ "greenhouse:purestorage": {
+  "fails": 0,
+  "name": "Pure Storage"
+ },
+ "greenhouse:razorpaysoftwareprivatelimited": {
+  "fails": 0,
+  "name": "Razorpay"
+ },
+ "greenhouse:rubrik": {
+  "fails": 0,
+  "name": "Rubrik"
+ },
+ "greenhouse:samsara": {
+  "fails": 0,
+  "name": "Samsara"
+ },
+ "greenhouse:stripe": {
+  "fails": 0,
+  "name": "Stripe"
+ },
+ "greenhouse:sumologic": {
+  "fails": 0,
+  "name": "Sumo Logic"
+ },
+ "greenhouse:toast": {
+  "fails": 0,
+  "name": "Toast"
+ },
+ "greenhouse:twilio": {
+  "fails": 0,
+  "name": "Twilio"
+ },
+ "greenhouse:zscaler": {
+  "fails": 0,
+  "name": "Zscaler"
+ },
+ "greenhouse:zuora": {
+  "fails": 0,
+  "name": "Zuora"
+ },
+ "lever:cred": {
+  "fails": 0,
+  "name": "CRED"
+ },
+ "lever:fampay": {
+  "fails": 0,
+  "name": "FamPay"
+ },
+ "lever:hevodata": {
+  "fails": 0,
+  "name": "Hevo Data"
+ },
+ "lever:meesho": {
+  "fails": 0,
+  "name": "Meesho"
+ },
+ "lever:mindtickle": {
+  "fails": 0,
+  "name": "Mindtickle"
+ },
+ "lever:paytm": {
+  "fails": 0,
+  "name": "Paytm"
+ },
+ "lever:zeta": {
+  "fails": 0,
+  "name": "Zeta"
+ },
+ "workday:hp|wd5|ExternalCareerSite": {
+  "fails": 0,
+  "name": "HP"
+ },
+ "workday:salesforce|wd12|External_Career_Site": {
+  "fails": 0,
+  "name": "Salesforce"
+ }
+}
