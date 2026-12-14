@@ -3,6 +3,8 @@
   python radar.py             full run (needs SERPAPI_API_KEY, GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD)
   python radar.py --dry-run   needs SERPAPI_API_KEY only; no Gemini, no email, no state writes; prints fresh matches
   python radar.py --preview   full run, but the email goes to out/digest.html instead of Gmail and no state is saved
+  python radar.py --no-ai     no Gemini, no PDFs: rank by resume skills found in the job text, email the list
+                              (needs SERPAPI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD; combines with --preview)
 """
 import datetime as dt
 import html
@@ -192,6 +194,18 @@ Return JSON:
     return out
 
 
+# ---------- no-AI ranking ----------
+def skill_terms(resume):
+    """Resume skills as match terms: "Java 17" -> "Java", "Spring Boot 3.x" -> "Spring Boot", "Apache Kafka" -> "Kafka"."""
+    strip = lambda item: re.sub(r"^Apache\s+|\s+\S*\d\S*$", "", item).strip()  # job ads rarely say "Apache Kafka"
+    return sorted({strip(item) for g in resume["skills"] for item in g["items"]} - {""})
+
+
+def skills_found(job, terms):
+    text = f"{job['title']}\n{job['description']}"
+    return [t for t in terms if has_any(text, [t])]
+
+
 # ---------- output ----------
 def safe_name(s):
     return re.sub(r"[^A-Za-z0-9]+", "_", s).strip("_")[:40] or "job"
@@ -208,15 +222,22 @@ def tailored_pdf(resume, job, base_pdf, idx):
     return base_pdf, rejected + ["(fell back to base resume)"]
 
 
+def ai_lines(j, attachment):
+    e = html.escape
+    pdf, rejected = attachment
+    return f"""<b>Fit {j['eval']['score']}/100</b>: {e('; '.join(j['eval']['reasons']))}<br>
+ Missing keywords: {e(', '.join(j['eval']['missing_keywords']) or 'none')}<br>
+ Pitch: <i>{e(j['eval']['pitch'])}</i><br>
+ Resume: {e(pdf.name)}{' (edits rejected: ' + e(', '.join(rejected)) + ')' if rejected else ''}<br>"""
+
+
 def digest_html(jobs, attachments):
     e = html.escape
     cards = "".join(f"""
 <div style="border:1px solid #ddd;border-radius:8px;padding:12px;margin:10px 0">
  <b>{e(j['title'])}</b> at {e(j['company'])} &middot; {e(j['location'])} &middot; {e(j['posted'])}<br>
- <b>Fit {j['eval']['score']}/100</b>: {e('; '.join(j['eval']['reasons']))}<br>
- Missing keywords: {e(', '.join(j['eval']['missing_keywords']) or 'none')}<br>
- Pitch: <i>{e(j['eval']['pitch'])}</i><br>
- Resume: {e(attachments[i][0].name)}{' (edits rejected: ' + e(', '.join(attachments[i][1])) + ')' if attachments[i][1] else ''}<br>
+ {ai_lines(j, attachments[i]) if 'eval' in j else
+  f"<b>Resume skills found ({len(j['skills'])})</b>: {e(', '.join(j['skills']) or 'none')}<br>"}
  <a href="{e(j['url'])}">Apply via {e(j['via'] or 'link')}</a>{' &middot; <b>Workday</b>' if j['workday'] else ''}
 </div>""" for i, j in enumerate(jobs))
     return f"<html><body style='font-family:sans-serif'>{cards}</body></html>"
@@ -237,7 +258,7 @@ def send_digest(jobs, attachments):
 
 
 # ---------- pipeline ----------
-def run(dry_run=False, preview=False):
+def run(dry_run=False, preview=False, no_ai=False):
     profile = load(ROOT / "profile.json", None)
     resume = load(ROOT / "resume" / "resume.json", None)
     today = dt.date.today()
@@ -250,6 +271,39 @@ def run(dry_run=False, preview=False):
             print(f"  {j['title']} | {j['company']} | {j['location']} | {j['posted']} | {j['via']} | {j['url']}")
         return
 
+    if no_ai:
+        terms = skill_terms(resume)
+        for job in candidates:
+            job["skills"] = skills_found(job, terms)
+        # jobs not in the top_n stay unseen and compete again next run while still fresh
+        jobs = sorted(candidates, key=lambda j: -len(j["skills"]))[:profile["top_n"]]
+        done |= {j["id"] for j in jobs}
+    else:
+        jobs = evaluate_all(candidates, done, resume, profile)
+
+    attachments = []
+    if jobs and not no_ai:
+        base_pdf = OUT / safe_name(resume["name"])
+        compile_pdf(to_latex(resume), base_pdf)
+        attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
+    if jobs:
+        if preview:
+            OUT.mkdir(exist_ok=True)
+            (OUT / "digest.html").write_text(digest_html(jobs, attachments), encoding="utf-8")
+        else:
+            send_digest(jobs, attachments)
+    if preview:
+        print(f"preview: {len(jobs)} matches" + (f", written to {OUT / 'digest.html'}" if jobs else "") +
+              "; nothing sent or saved")
+        return
+    print(f"done: emailed {len(jobs)} matches")
+    # state only after the email went out, so a failed send retries these jobs next run
+    STATE.mkdir(exist_ok=True)
+    save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
+
+
+def evaluate_all(candidates, done, resume, profile):
+    """Gemini-score up to max_evals jobs; scored ids join done. Returns the top_n jobs at or above min_score."""
     jobs = []
     for job in candidates[:profile["max_evals"]]:  # the rest stay unseen and get evaluated next run
         try:
@@ -263,25 +317,8 @@ def run(dry_run=False, preview=False):
         done.add(job["id"])
         if job["eval"]["score"] >= profile["min_score"]:
             jobs.append(job)
-
-    jobs = sorted(jobs, key=lambda j: -j["eval"]["score"])[:profile["top_n"]]
-    if jobs:
-        base_pdf = OUT / safe_name(resume["name"])
-        compile_pdf(to_latex(resume), base_pdf)
-        attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
-        if preview:
-            (OUT / "digest.html").write_text(digest_html(jobs, attachments), encoding="utf-8")
-        else:
-            send_digest(jobs, attachments)
-    if preview:
-        print(f"preview: {len(jobs)} matches" + (f", written to {OUT / 'digest.html'} with PDFs" if jobs else "") +
-              "; nothing sent or saved")
-        return
-    print(f"done: emailed {len(jobs)} matches")
-    # state only after the email went out, so a failed send retries these jobs next run
-    STATE.mkdir(exist_ok=True)
-    save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
+    return sorted(jobs, key=lambda j: -j["eval"]["score"])[:profile["top_n"]]
 
 
 if __name__ == "__main__":
-    run(dry_run="--dry-run" in sys.argv[1:], preview="--preview" in sys.argv[1:])
+    run(dry_run="--dry-run" in sys.argv[1:], preview="--preview" in sys.argv[1:], no_ai="--no-ai" in sys.argv[1:])

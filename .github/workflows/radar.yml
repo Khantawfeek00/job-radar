@@ -1,8 +1,7 @@
-name: job-radar
+name: job-radar (AI)
 
+# manual only: uses Gemini credits. The scheduled run is radar-basic.yml (no AI).
 on:
-  schedule:
-    - cron: "30 3,8,13 * * *"   # 09:00, 14:00, 19:00 IST (cron is UTC)
   workflow_dispatch:
 
 permissions:

@@ -85,6 +85,29 @@ class RadarTest(unittest.TestCase):
             self.assertIn("Fit 90/100", page)
             self.assertIn("p &lt;b&gt;", page)  # job/LLM text is HTML-escaped
 
+    def test_skill_terms_drop_versions(self):
+        terms = radar.skill_terms(RESUME)
+        self.assertIn("Java", terms)
+        self.assertIn("Spring Boot", terms)
+        self.assertNotIn("Java 17", terms)
+
+    def test_no_ai_ranks_by_skills_and_saves_state(self):
+        weak, strong = serp("Java Developer", company="Weak"), serp("Java Developer", company="Strong")
+        strong["description"] = "Java, Spring Boot, Kafka, Redis, PostgreSQL, Docker, Kubernetes."
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(radar, "STATE", Path(tmp)), \
+                mock.patch.object(radar, "search_jobs", return_value=[weak, strong]), \
+                mock.patch.object(radar, "evaluate") as ev, mock.patch.object(radar, "compile_pdf") as pdf, \
+                mock.patch.object(radar, "send_digest") as send:
+            radar.run(no_ai=True)
+            ev.assert_not_called()
+            pdf.assert_not_called()
+            jobs, attachments = send.call_args.args
+            self.assertEqual([j["company"] for j in jobs], ["Strong", "Weak"])
+            self.assertEqual(attachments, [])
+            self.assertIn("Resume skills found (7)", radar.digest_html(jobs, attachments))
+            self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 2)
+
     def test_gemini_timeout_is_retried_then_quota(self):
         with mock.patch.dict(radar.os.environ, {"GEMINI_API_KEY": "k"}), \
                 mock.patch.object(radar, "http_json", side_effect=TimeoutError("read timed out")) as call, \
