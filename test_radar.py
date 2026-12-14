@@ -198,32 +198,44 @@ class RadarTest(unittest.TestCase):
             self.assertIn("Fit 90/100", page)
             self.assertIn("p &lt;b&gt;", page)  # job/LLM text is HTML-escaped
 
-    def test_skill_terms_drop_versions(self):
-        terms = radar.skill_terms(RESUME)
-        self.assertIn("Java", terms)
-        self.assertIn("Spring Boot", terms)
-        self.assertNotIn("Java 17", terms)
-
-    def test_no_ai_ranks_by_skills_and_saves_state(self):
-        weak, strong = serp("Java Developer", company="Weak"), serp("Java Developer", company="Strong")
-        strong["description"] = "Java, Spring Boot, Kafka, Redis, PostgreSQL, Docker, Kubernetes."
+    def test_no_ai_ranks_by_shortlist_and_saves_state(self):
+        good, fair, out = (serp("Java Developer", company=c) for c in ("Good", "Fair", "Out"))
+        good["description"] = "Requirements\n3+ years of experience in Java\nSpring Boot, Kafka, Redis\nDocker, Kubernetes"
+        fair["description"] = "Requirements\n4+ years of experience in Java\nSpring Boot, Terraform\nAzure"
+        out["description"] = "Requirements\n9+ years of experience in Java\nSpring Boot"            # knock-out
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(radar, "STATE", Path(tmp)), \
-                mock.patch.object(radar, "search_jobs", return_value=[weak, strong]), \
+                mock.patch.object(radar, "search_jobs", return_value=[fair, out, good]), \
                 mock.patch.object(radar, "evaluate") as ev, mock.patch.object(radar, "compile_pdf") as pdf, \
                 mock.patch.object(radar, "send_digest") as send:
             radar.run(no_ai=True)
             ev.assert_not_called()
             pdf.assert_not_called()
             jobs, attachments = send.call_args.args
-            self.assertEqual([j["company"] for j in jobs], ["Strong", "Weak"])
+            self.assertEqual([j["company"] for j in jobs], ["Good", "Fair"])   # knock-out not emailed
+            self.assertEqual(jobs[0]["shortlist"]["band"], "High")
             self.assertEqual(attachments, [])
-            self.assertIn("Resume skills found (7)", radar.digest_html(jobs, attachments))
-            self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 2)
+            page = radar.digest_html(jobs, attachments)
+            self.assertIn(f"Shortlist {jobs[0]['shortlist']['score']}/100", page)
+            self.assertIn("missing: Azure, Terraform", page)
+            self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 3)  # sent + knocked out
+
+    def test_ai_skips_knockouts(self):
+        ok, out = serp("Java Developer", company="Ok"), serp("Java Developer", company="Out")
+        ok["description"] = "Requirements\n3+ years of experience in Java, Spring Boot"
+        out["description"] = "Requirements\n9+ years of experience in Java"
+        evaluation = {"score": 80, "reasons": ["fit"], "missing_keywords": [], "pitch": "p", "edits": {}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(radar, "STATE", Path(tmp)), mock.patch.object(radar, "OUT", Path(tmp)), \
+                mock.patch.object(radar, "search_jobs", return_value=[out, ok]), \
+                mock.patch.object(radar, "evaluate", return_value=evaluation) as ev, \
+                mock.patch.object(radar, "compile_pdf", return_value=1), mock.patch.object(radar, "send_digest"):
+            radar.run()
+        self.assertEqual([c.args[0]["company"] for c in ev.call_args_list], ["Ok"])  # no Gemini call for the knock-out
 
     def test_sheet_gets_companies_and_scored_openings(self):
         strong = serp("Java Developer", company="Strong")
-        strong["description"] = "Java, Spring Boot, Kafka."
+        strong["description"] = "Requirements\n3+ years of experience in Java, Spring Boot, Kafka"
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x", "SHEET_TOKEN": "t"}), \
                 mock.patch.object(radar, "STATE", Path(tmp)), \
@@ -238,7 +250,9 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(body["companies"], [{"name": "HP", "platform": "Workday", "key": "workday:hp|wd5|Ext", "fails": 1,
                                               "portal": "https://hp.wd5.myworkdayjobs.com/Ext"}])
         [o] = body["openings"]
-        self.assertEqual((o["company"], o["score"], o["why"]), ("Strong", 3, "Java, Kafka, Spring Boot"))
+        self.assertEqual(o["company"], "Strong")
+        self.assertGreaterEqual(o["score"], 75)
+        self.assertTrue(o["why"].startswith("High | required skills 3/3"), o["why"])
 
     def test_sheet_failure_is_not_fatal(self):
         with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x"}), \

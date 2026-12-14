@@ -13,7 +13,7 @@ Jobs come from two sources:
 Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities). Every run can also update a
 Google Sheet: a **Companies** tab with each career portal, and an **Openings** tab grouped by day and company.
 
-The free no-AI workflow ranks jobs by your resume skills; the AI workflow (run by hand) adds a Gemini fit score
+Every job gets a **shortlist score** (below). The free no-AI workflow emails by that score; the AI workflow (run by hand) adds a Gemini fit score
 and a tailored resume PDF per job.
 You click apply and submit yourself: no bot ever logs in to a job portal, so there is nothing to ban or re-authenticate.
 
@@ -49,9 +49,9 @@ sequenceDiagram
     GA->>Sites: fetch full description of kept jobs only
 
     alt no-AI workflow (free)
-        GA->>GA: count resume skills in each job text, keep top 10
+        GA->>GA: shortlist score each job, email Medium and High, top 10
     else AI workflow
-        loop each job, at most max_evals (6)
+        loop best shortlist scores first, no knock-outs, at most max_evals (6)
             GA->>Gem: resume + job description
             Gem-->>GA: fit score, reasons, pitch, resume edits
         end
@@ -72,12 +72,12 @@ sequenceDiagram
 
 | Workflow | When | Uses | Email |
 |---|---|---|---|
-| `job-radar (no AI)` (`radar-basic.yml`) | 3x a day + Run workflow | career sites, Gmail (+ SerpApi if set) | jobs ranked by how many of your resume skills the job text mentions |
+| `job-radar (no AI)` (`radar-basic.yml`) | 3x a day + Run workflow | career sites, Gmail (+ SerpApi if set) | jobs scoring 55+ on the shortlist score, best first |
 | `job-radar (AI)` (`radar.yml`) | Run workflow only | career sites, Gemini, Gmail, LaTeX (+ SerpApi if set) | Gemini fit score, pitch, tailored PDF per job |
 
 Both share `state/seen.json` and one concurrency group, so a job is emailed once whichever mode finds it.
-No-AI ranking cannot judge seniority from the job text; it only drops titles that ask for more than `max_years`
-(for example "10+ yrs" when `max_years` is 5).
+Titles that ask for more than `max_years` ("10+ yrs") are dropped before scoring; years asked in the job text are a
+shortlist-score knock-out.
 
 ## Flow (AI workflow)
 
@@ -95,6 +95,29 @@ No-AI ranking cannot judge seniority from the job text; it only drops titles tha
 6. Email: the top `top_n` jobs with score >= `min_score`, sent to your own Gmail.
 7. State: `state/seen.json` is committed back to the repo, only after the email is sent.
 
+## Shortlist score
+
+`shortlist.py` estimates how likely a recruiter or ATS screen shortlists you for a job. Free, no AI, same rules every run.
+The keyword table and the required/preferred detection come from the `tailor-resume-to-jd` skill
+(`jd_keywords.py` in the Resume repo), so it measures the coverage your tailored resume is checked against.
+
+| Part | Weight | How it is measured |
+|---|---|---|
+| Required skills | 55% | Job keywords under "Requirements / Must have" (or named 2+ times) that `resume.json` proves. Few required keywords are blended with overall coverage, so "1/1" is not 100%. |
+| All skills | 15% | Every known keyword in the job, preferred ones included |
+| Experience | 15% | Years asked vs yours (computed from `resume.json`, internships left out): within yours 100, +1 year 70, +2 years 40 |
+| Title | 10% | "Senior", "Sr", "III", "3" in the title: 60, otherwise 100 |
+| Freshness | 5% | Posted 0-2 days ago 100, 3-7 days 50, older 0 |
+
+**Knock-outs** cap the score at 30: the job asks more than your years + 2, or it is built on a language you lack
+(Go, Python, C++, C#, Node.js, ...) and never mentions Java.
+**Bands:** High 75+, Medium 55-74, Low below 55. The no-AI email sends Medium and High (`min_shortlist` in `profile.json`).
+The AI workflow skips Gemini for knocked-out jobs and gives Gemini the same rubric, starting from the keyword check.
+
+The weights are a starting guess. To tune them: add `Applied` and `Outcome` (shortlisted / rejected / no reply) columns
+to the Openings sheet. After 30-50 applications, compare shortlist rates per band; if Medium does as well as High,
+change the weights or cut-offs in `shortlist.py`.
+
 ## Google Sheet (optional)
 
 `sheets/Code.gs` turns a Google Sheet into a small endpoint the radar posts to after each run. No Google Cloud project,
@@ -111,7 +134,8 @@ Each run then rewrites the **Companies** tab (company, platform, career portal l
 the run's scored openings to the **Openings** tab: date found, company, title, location, posted, source, score, why,
 apply link, job ID. Rows are sorted newest day first, then company, then score. A job found again updates its row.
 Add your own columns (for example "Applied") to the right of "Job ID": they stay with their row.
-Score is resume skills found (no AI) or the Gemini fit score (AI). If the sheet is unreachable the run still succeeds.
+Score is the shortlist score; "Why" holds its band, gaps and knock-outs (and the Gemini fit, after an AI run).
+Add `Applied` and `Outcome` columns to tune the score (see below). If the sheet is unreachable the run still succeeds.
 
 ## Setup (one time)
 
