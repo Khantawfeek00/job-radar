@@ -1,0 +1,48 @@
+{
+  "candidate_note": "Based in Bengaluru, India. About 3 years 3 months of professional Java backend experience (Sep 2023 to now) plus a 6-month internship. Wants roles in India (Bengaluru preferred) or remote from India. Does not need relocation abroad or visa sponsorship for India roles.",
+  "search_terms": [
+    "Java backend developer",
+    "Software engineer Java Spring Boot"
+  ],
+  "search_location": "Bengaluru, Karnataka, India",
+  "title_include": [
+    "java",
+    "backend",
+    "back end",
+    "back-end",
+    "software engineer",
+    "software developer",
+    "sde",
+    "full stack",
+    "fullstack",
+    "full-stack",
+    "member of technical staff"
+  ],
+  "title_exclude": [
+    "principal",
+    "staff",
+    "director",
+    "manager",
+    "architect",
+    "intern",
+    "lead",
+    "head",
+    "vp",
+    "frontend",
+    "front end",
+    "android",
+    "ios",
+    "sdet",
+    "qa"
+  ],
+  "locations": [
+    "bengaluru",
+    "bangalore",
+    "india",
+    "remote",
+    "anywhere"
+  ],
+  "min_score": 70,
+  "top_n": 10,
+  "max_evals": 6
+}

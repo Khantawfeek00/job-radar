@@ -1,0 +1,67 @@
+{
+  "name": "Tawfeek Khan",
+  "title": "Senior Software Engineer",
+  "contact": [
+    {"text": "Bengaluru (Bangalore), India"},
+    {"text": "khantawfeek00@gmail.com", "url": "mailto:khantawfeek00@gmail.com"},
+    {"text": "+91-9673500285"},
+    {"text": "linkedin.com/in/tawfeek-khan", "url": "https://linkedin.com/in/tawfeek-khan"},
+    {"text": "github.com/Khantawfeek00", "url": "https://github.com/Khantawfeek00"}
+  ],
+  "summary": "Results-driven Senior Software Engineer with 3+ years of experience building scalable distributed systems and server-side services using Java, Spring Boot, GraphQL, and REST APIs. Shipped 8+ production features for QuickBooks Online at Intuit across 200 global regions with zero post-deployment incidents and 85%+ code coverage. AWS Cloud Practitioner certified with proven ability to lead cross-functional Agile teams and deliver high-quality software at scale.",
+  "skills": [
+    {"group": "Languages", "items": ["Java 17", "Java EE", "SQL", "GraphQL"]},
+    {"group": "Frameworks", "items": ["Spring Boot 3.x", "Spring Security", "Spring Cloud", "Spring Data", "Hibernate", "JPA", "Lombok", "JUnit 5", "Mockito"]},
+    {"group": "Databases", "items": ["MySQL", "PostgreSQL", "Redis"]},
+    {"group": "Messaging", "items": ["Apache Kafka"]},
+    {"group": "Cloud/DevOps", "items": ["AWS", "Docker", "Kubernetes", "Jenkins", "CI/CD", "Git", "Maven", "Gradle", "Log4j/SLF4J"]},
+    {"group": "AI Tools", "items": ["Cursor", "Claude", "GitHub Copilot", "ChatGPT"]},
+    {"group": "Architecture", "items": ["Microservices", "RESTful APIs", "GraphQL APIs", "Distributed Systems", "Event-Driven Architecture", "System Design"]},
+    {"group": "Practices", "items": ["OOP", "SOLID Principles", "TDD", "Design Patterns", "Agile/Scrum", "Code Review", "Swagger/OpenAPI"]}
+  ],
+  "experience": [
+    {
+      "org": "Persistent Systems Limited, Bengaluru, India",
+      "role": "Senior Software Engineer --- QuickBooks Online (Client: Intuit)",
+      "dates": "Sep 2023 -- Present",
+      "bullets": [
+        {"id": "e1", "text": "Delivered 5+ backend features and 2 microservices using Java, Spring Boot, GraphQL, and REST APIs, resolving critical scalability bottlenecks and cutting average API response time by 35%."},
+        {"id": "e2", "text": "Diagnosed and fixed high-priority P0 production incidents under strict SLA deadlines, targeting root causes across distributed cloud services and reducing overall system downtime by 30%."},
+        {"id": "e3", "text": "Coordinated with the Global by Default team to release features across 200 international regions, enforcing full regulatory compliance and recording zero post-deployment incidents."},
+        {"id": "e4", "text": "Performed impact analysis on 50+ code changes and authored detailed implementation plans, lowering regression risk by 25% and shrinking hotfix turnaround time by 15%."},
+        {"id": "e5", "text": "Championed TDD through developer testing and Test Jam sessions, sustaining 85%+ code coverage via JUnit and Mockito with zero critical defects reaching production."},
+        {"id": "e6", "text": "Embedded GitHub Copilot into team workflows to automate boilerplate tasks, raising sprint velocity by 20% and freeing engineers to concentrate on high-value feature development."}
+      ]
+    },
+    {
+      "org": "Persistent Systems Limited, Bengaluru, India",
+      "role": "Software Engineer Intern",
+      "dates": "Jan 2023 -- Jul 2023",
+      "bullets": [
+        {"id": "i1", "text": "Developed a fully functional Exam Portal over 6 months through project-based training using Java, Spring Boot, MySQL, and Hibernate, gaining practical exposure to industry coding standards, design patterns, and structured peer collaboration on a shared codebase."}
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Airbnb Backend Clone",
+      "dates": "Jan 2024 -- Mar 2024",
+      "stack": "Java, Spring Boot, Spring Security, MySQL, JPA, Hibernate, REST APIs",
+      "bullets": [
+        {"id": "p1", "text": "Constructed a production-grade RESTful backend using clean architecture and SOLID principles, eliminating high-latency query bottlenecks and enabling seamless service for 100+ concurrent users."},
+        {"id": "p2", "text": "Fortified 15+ critical API endpoints by introducing JWT authentication and role-based access control via Spring Security, closing unauthorized-access vulnerabilities with zero security breaches recorded."},
+        {"id": "p3", "text": "Tuned data persistence with MySQL, JPA, and Hibernate query caching strategies, accelerating overall response times by 40% and resolving slow-query performance under peak load."},
+        {"id": "p4", "text": "Validated 30+ endpoints with Postman and Swagger and introduced a global exception handler, achieving 99% error management coverage and standardizing API integration workflows."}
+      ]
+    }
+  ],
+  "education": {
+    "school": "Yeshwantrao Chavan College of Engineering, Nagpur, India",
+    "dates": "Sep 2019 -- May 2023",
+    "degree": "Bachelor of Engineering in Information Technology",
+    "grade": "CGPA: 8.40/10.00"
+  },
+  "certifications": [
+    {"name": "AWS Cloud Practitioner, Amazon Web Services", "dates": "Jan 2024 -- Jan 2027"}
+  ]
+}

@@ -1,0 +1,48 @@
+name: job-radar
+
+on:
+  schedule:
+    - cron: "30 3,8,13 * * *"   # 09:00, 14:00, 19:00 IST (cron is UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: write                # commit state/ back to the repo
+
+concurrency:
+  group: job-radar               # never two runs at once: state files would conflict
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install LaTeX
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends texlive-latex-extra texlive-fonts-recommended lmodern
+
+      - name: Test
+        run: python -m unittest -v
+
+      - name: Run radar
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: python radar.py
+
+      - name: Save state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state
+          git diff --cached --quiet || (git commit -m "chore: update job radar state" && git push)
