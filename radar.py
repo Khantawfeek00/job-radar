@@ -58,7 +58,12 @@ def http_json(url, body=None, headers=None, timeout=60):
                                  headers={"Content-Type": "application/json", "Accept": "application/json",
                                           "User-Agent": "Mozilla/5.0 (compatible; job-radar/1.0)", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+        raw = r.read().decode("utf-8", "replace")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as e:  # an HTML page (sign-in, error, block): say what it says
+        page = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", raw)
+        raise json.JSONDecodeError(f"not JSON, got: {' '.join(strip_html(page).split())[:300]}", e.doc, e.pos) from None
 
 
 def is_fresh(posted_at, today=None, days=2):

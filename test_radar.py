@@ -1,4 +1,5 @@
 import datetime as dt
+import io
 import json
 import tempfile
 import unittest
@@ -115,6 +116,12 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(radar.site_key("https://motorolasolutions.wd5.myworkdayjobs.com/Careers/job/X"),
                          "workday:motorolasolutions|wd5|Careers")
         self.assertIsNone(radar.site_key("https://www.shine.com/jobs/1"))
+
+    def test_http_json_names_html_page(self):
+        page = io.BytesIO(b"<html><head><style>p{}</style><title>Error</title></head><body><p>Script function not found: doPost</p></body></html>")
+        with mock.patch.object(radar.urllib.request, "urlopen", return_value=page):
+            with self.assertRaisesRegex(json.JSONDecodeError, "got: Error Script function not found: doPost"):
+                radar.http_json("https://script.google.com/x", {"a": 1})
 
     def test_workday_date(self):
         today = dt.date(2026, 12, 14)
