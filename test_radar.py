@@ -109,6 +109,7 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(radar.site_key("https://boards.greenhouse.io/embed/job_app?for=okta&token=1"), "greenhouse:okta")
         self.assertEqual(radar.site_key("https://jobs.lever.co/meesho/abc-123"), "lever:meesho")
         self.assertEqual(radar.site_key("https://jobs.ashbyhq.com/openai/xyz"), "ashby:openai")
+        self.assertEqual(radar.site_key("https://jobs.smartrecruiters.com/Freshworks/7440-sde"), "smartrecruiters:Freshworks")
         self.assertEqual(radar.site_key("https://hp.wd5.myworkdayjobs.com/en-US/ExternalCareerSite/job/Bengaluru/X_1"),
                          "workday:hp|wd5|ExternalCareerSite")
         self.assertEqual(radar.site_key("https://motorolasolutions.wd5.myworkdayjobs.com/Careers/job/X"),
@@ -139,18 +140,26 @@ class RadarTest(unittest.TestCase):
                  "externalPath": "/job/x/SE_1"}]},
             "https://wd.wd5.myworkdayjobs.com/wday/cxs/wd/Ext/job/x/SE_1": {"jobPostingInfo": {
                 "location": "Hyderabad, India", "additionalLocations": ["Bengaluru, India"], "jobDescription": "<b>Spring</b>"}},
+            **{f"https://api.smartrecruiters.com/v1/companies/sr/postings?country=in&limit=100&offset={o}": {
+                "totalFound": 101, "content": [{"id": str(o), "name": f"Backend Engineer {o} - Java", "releasedDate": "2026-12-12T06:00:00Z",
+                                                "location": {"fullLocation": "Pune, , India"}, "ref": f"https://sr/{o}"}]}
+               for o in (0, 100)},                                    # two pages
+            "https://sr/0": {"jobAd": {"sections": {"a": {"text": "<p>Java</p>"}, "b": {"text": "<li>Spring</li>"}}}},
+            "https://sr/100": {"jobAd": {"sections": {}}},
         }
         def fake(url, body=None, *a, **k):
             if "dead" in url:
                 raise radar.urllib.error.HTTPError(url, 429, "blocked", {}, None)
             return feeds[url]
         companies = {"greenhouse:acme": {"name": "Acme", "fails": 0}, "workday:wd|wd5|Ext": {"name": "WD", "fails": 0},
-                     "lever:dead": {"name": "Dead", "fails": 2}}
+                     "lever:dead": {"name": "Dead", "fails": 2}, "smartrecruiters:sr": {"name": "SR", "fails": 0}}
         with mock.patch.dict(radar.os.environ, {"SERPAPI_API_KEY": ""}), \
                 mock.patch.object(radar, "search_jobs") as search, mock.patch.object(radar, "http_json", side_effect=fake):
             jobs, done = radar.collect(PROFILE, {}, companies, today)
         search.assert_not_called()                                   # no SerpApi key: career sites only
-        self.assertEqual(sorted(j["company"] for j in jobs), ["Acme", "WD"])
+        self.assertEqual(sorted(j["company"] for j in jobs), ["Acme", "SR", "SR", "WD"])
+        sr = next(j for j in jobs if j["url"] == "https://jobs.smartrecruiters.com/sr/0")
+        self.assertEqual(sr["description"], "Java\nSpring")
         acme = next(j for j in jobs if j["company"] == "Acme")
         self.assertEqual(acme["description"], "Java & Kafka")
         self.assertNotIn("detail", acme)
@@ -198,27 +207,47 @@ class RadarTest(unittest.TestCase):
             self.assertIn("Fit 90/100", page)
             self.assertIn("p &lt;b&gt;", page)  # job/LLM text is HTML-escaped
 
-    def test_no_ai_ranks_by_shortlist_and_saves_state(self):
+    def _no_ai_run(self, tmp, results, sheet):
+        with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x", "SHEET_TOKEN": "t"}), \
+                mock.patch.object(radar, "STATE", Path(tmp)), \
+                mock.patch.object(radar, "search_jobs", return_value=results), \
+                mock.patch.object(radar, "evaluate") as ev, mock.patch.object(radar, "compile_pdf") as pdf, \
+                mock.patch.object(radar, "send_digest") as send, \
+                mock.patch.object(radar, "http_json", **sheet) as post:
+            radar.run(no_ai=True)
+        ev.assert_not_called()
+        pdf.assert_not_called()
+        send.assert_not_called()  # no-AI never emails: the sheet is the list
+        return post
+
+    def test_no_ai_sends_every_opening_to_sheet_best_first(self):
         good, fair, out = (serp("Java Developer", company=c) for c in ("Good", "Fair", "Out"))
         good["description"] = "Requirements\n3+ years of experience in Java\nSpring Boot, Kafka, Redis\nDocker, Kubernetes"
         fair["description"] = "Requirements\n4+ years of experience in Java\nSpring Boot, Terraform\nAzure"
         out["description"] = "Requirements\n9+ years of experience in Java\nSpring Boot"            # knock-out
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(radar, "STATE", Path(tmp)), \
-                mock.patch.object(radar, "search_jobs", return_value=[fair, out, good]), \
-                mock.patch.object(radar, "evaluate") as ev, mock.patch.object(radar, "compile_pdf") as pdf, \
-                mock.patch.object(radar, "send_digest") as send:
-            radar.run(no_ai=True)
-            ev.assert_not_called()
-            pdf.assert_not_called()
-            jobs, attachments = send.call_args.args
-            self.assertEqual([j["company"] for j in jobs], ["Good", "Fair"])   # knock-out not emailed
-            self.assertEqual(jobs[0]["shortlist"]["band"], "High")
-            self.assertEqual(attachments, [])
-            page = radar.digest_html(jobs, attachments)
-            self.assertIn(f"Shortlist {jobs[0]['shortlist']['score']}/100", page)
-            self.assertIn("missing: Azure, Terraform", page)
-            self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 3)  # sent + knocked out
+        with tempfile.TemporaryDirectory() as tmp:
+            post = self._no_ai_run(tmp, [fair, out, good], {"return_value": {"ok": True}})
+            openings = post.call_args.args[1]["openings"]
+            self.assertEqual([o["company"] for o in openings], ["Good", "Fair", "Out"])  # all bands, for tracking
+            self.assertTrue(openings[0]["why"].startswith("High"))
+            self.assertIn("missing: Azure, Terraform", openings[1]["why"])
+            self.assertIn("knock-out", openings[2]["why"])
+            self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 3)
+
+    def test_no_ai_sheet_failure_keeps_jobs_for_next_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for sheet in ({"side_effect": radar.urllib.error.URLError("down")},
+                          {"return_value": {"ok": False, "error": "bad token"}}):
+                with self.assertRaises(RuntimeError):
+                    self._no_ai_run(tmp, [serp("Java Developer")], sheet)
+                self.assertFalse((Path(tmp) / "seen.json").exists())
+
+    def test_no_ai_without_sheet_url_stops(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(radar, "STATE", Path(tmp)), \
+                mock.patch.object(radar, "search_jobs", return_value=[serp("Java Developer")]):
+            with self.assertRaises(SystemExit):
+                radar.run(no_ai=True)
+            self.assertFalse((Path(tmp) / "seen.json").exists())
 
     def test_ai_skips_knockouts(self):
         ok, out = serp("Java Developer", company="Ok"), serp("Java Developer", company="Out")
@@ -254,10 +283,10 @@ class RadarTest(unittest.TestCase):
         self.assertGreaterEqual(o["score"], 75)
         self.assertTrue(o["why"].startswith("High | required skills 3/3"), o["why"])
 
-    def test_sheet_failure_is_not_fatal(self):
+    def test_sheet_failure_is_not_fatal_for_ai_runs(self):
         with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x"}), \
                 mock.patch.object(radar, "http_json", side_effect=radar.urllib.error.URLError("down")):
-            radar.sync_sheet({}, [], dt.date(2026, 12, 15))  # prints, does not raise
+            radar.sync_sheet({}, [], dt.date(2026, 12, 15), required=False)  # AI run: prints, does not raise
 
     def test_gemini_timeout_is_retried_then_quota(self):
         with mock.patch.dict(radar.os.environ, {"GEMINI_API_KEY": "k"}), \

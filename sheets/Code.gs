@@ -4,10 +4,14 @@
  *
  * Companies tab: rewritten every run from state/companies.json.
  * Openings tab:  one row per job, newest day first, grouped by day then company. A job seen again updates its
- *                row; columns to the right of "Job ID" are yours (notes, "Applied") and stay with their row.
+ *                row. Status, Outcome and Notes (after "Job ID") are yours: the radar sets Status to "To apply"
+ *                on a new row and never touches them again; they stay with their row when the tab is sorted.
  */
 const COMPANY_HEADER = ['Company', 'Platform', 'Career portal', 'Feed key', 'Failed runs'];
 const OPENING_HEADER = ['Date found', 'Company', 'Title', 'Location', 'Posted', 'Source', 'Score', 'Why', 'Apply link', 'Job ID'];
+const TRACK_HEADER = ['Status', 'Outcome', 'Notes'];  // filled by you
+const STATUS = ['To apply', 'Applied', 'Skipped'];
+const OUTCOME = ['Shortlisted', 'Rejected', 'No reply', 'Offer'];
 
 function doPost(e) {
   const data = JSON.parse(e.postData.contents);
@@ -19,7 +23,7 @@ function doPost(e) {
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     writeCompanies(tab(ss, 'Companies', COMPANY_HEADER), data.companies || []);
-    const added = upsertOpenings(tab(ss, 'Openings', OPENING_HEADER), data.openings || []);
+    const added = upsertOpenings(openingsTab(ss), data.openings || []);
     return reply({ ok: true, companies: (data.companies || []).length, openings_added: added });
   } finally {
     lock.releaseLock();
@@ -30,6 +34,25 @@ function tab(ss, name, header) {
   const sheet = ss.getSheetByName(name) || ss.insertSheet(name);
   sheet.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold');
   sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function openingsTab(ss) {
+  const fresh = !ss.getSheetByName('Openings');
+  const sheet = tab(ss, 'Openings', OPENING_HEADER.concat(TRACK_HEADER));
+  if (fresh) {  // one-time setup: dropdowns for tracking, score colours (High 75+, Medium 55+, Low)
+    const col = OPENING_HEADER.length + 1;
+    const list = values => SpreadsheetApp.newDataValidation().requireValueInList(values, true).build();
+    sheet.getRange(2, col, sheet.getMaxRows() - 1, 1).setDataValidation(list(STATUS));
+    sheet.getRange(2, col + 1, sheet.getMaxRows() - 1, 1).setDataValidation(list(OUTCOME));
+    const score = sheet.getRange('G2:G');
+    const rule = () => SpreadsheetApp.newConditionalFormatRule().setRanges([score]);
+    sheet.setConditionalFormatRules([
+      rule().whenNumberGreaterThanOrEqualTo(75).setBackground('#c8e6c9').build(),
+      rule().whenNumberGreaterThanOrEqualTo(55).setBackground('#fff3c4').build(),
+      rule().whenNumberLessThan(55).setBackground('#eeeeee').build(),
+    ]);
+  }
   return sheet;
 }
 
@@ -53,7 +76,7 @@ function upsertOpenings(sheet, openings) {
       row[0] = sheet.getRange(at + 2, 1).getValue();  // keep the day it was first found
       sheet.getRange(at + 2, 1, 1, width).setValues([row]);
     } else {
-      sheet.appendRow(row);
+      sheet.appendRow(row.concat([STATUS[0]]));
       ids.push(o.id);
       added++;
     }

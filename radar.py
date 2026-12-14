@@ -1,4 +1,5 @@
-"""Job radar: find fresh jobs that fit the resume, tailor the resume per job, email a digest.
+"""Job radar: find fresh jobs that fit the resume, score them, and list them in a Google Sheet;
+with AI, also tailor the resume per job and email the tailored PDFs.
 
 Job sources: company career sites listed in state/companies.json (free public feeds, no key, no quota) and,
 when SERPAPI_API_KEY is set, Google Jobs via SerpApi, whose apply links also add new companies to that list.
@@ -6,8 +7,8 @@ when SERPAPI_API_KEY is set, Google Jobs via SerpApi, whose apply links also add
   python radar.py             full run (needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD; SERPAPI_API_KEY optional)
   python radar.py --dry-run   no Gemini, no email, no state writes; prints fresh matches
   python radar.py --preview   full run, but the email goes to out/digest.html instead of Gmail and no state is saved
-  python radar.py --no-ai     no Gemini, no PDFs: rank by the shortlist score (shortlist.py), email the list
-                              (needs GMAIL_USER, GMAIL_APP_PASSWORD; combines with --preview)
+  python radar.py --no-ai     no Gemini, no PDFs, no email: every opening, with its shortlist score, goes to the
+                              Google Sheet (needs SHEET_WEBHOOK_URL, SHEET_TOKEN; combines with --preview)
 """
 import datetime as dt
 import html
@@ -126,6 +127,7 @@ SITE_LINKS = [  # apply-link pattern -> companies.json key
     (re.compile(r"(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_app\?for=)?([\w-]+)"), "greenhouse:{0}"),
     (re.compile(r"jobs\.lever\.co/([\w.-]+)"), "lever:{0}"),
     (re.compile(r"jobs\.ashbyhq\.com/([\w.-]+)"), "ashby:{0}"),
+    (re.compile(r"jobs\.smartrecruiters\.com/([\w-]+)"), "smartrecruiters:{0}"),
     (re.compile(r"([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)"), "workday:{0}|{1}|{2}"),
 ]
 
@@ -180,6 +182,17 @@ def site_jobs(key, name, profile, today):
                          "; ".join([j.get("location") or ""] + [x.get("location", "") for x in j.get("secondaryLocations") or []]),
                          (j.get("publishedAt") or "")[:10], j["jobUrl"], "Ashby", description=j.get("descriptionPlain", ""))
                 for j in http_json(f"https://api.ashbyhq.com/posting-api/job-board/{ref}")["jobs"]]
+    if ats == "smartrecruiters":  # the feed filters to India itself; big boards page past 100
+        jobs, offset, total = [], 0, 1
+        while offset < total:
+            data = http_json(f"https://api.smartrecruiters.com/v1/companies/{ref}/postings?country=in&limit=100&offset={offset}")
+            total, offset = data["totalFound"], offset + 100
+            jobs += [site_job(name, j["name"], (j.get("location") or {}).get("fullLocation", ""),
+                              (j.get("releasedDate") or "")[:10], f"https://jobs.smartrecruiters.com/{ref}/{j['id']}",
+                              "SmartRecruiters", detail=j["ref"]) for j in data["content"]]
+            if offset < total:
+                time.sleep(SITE_PAUSE)
+        return jobs
     if ats == "workday":
         tenant, wd, site = ref.split("|")
         base, jobs = f"https://{tenant}.{wd}.myworkdayjobs.com", {}
@@ -202,6 +215,8 @@ def describe(job):
         info = d["jobPostingInfo"]
         job["location"] = "; ".join([info.get("location") or ""] + (info.get("additionalLocations") or []))
         job["description"] = strip_html(info.get("jobDescription"))
+    elif "jobAd" in d:  # SmartRecruiters
+        job["description"] = "\n".join(strip_html(sec.get("text")) for sec in d["jobAd"].get("sections", {}).values())
     else:  # Greenhouse
         job["description"] = strip_html(d.get("content"))
 
@@ -356,7 +371,8 @@ Return JSON:
 
 # ---------- Google Sheet (sheets/Code.gs deployed as a web app) ----------
 PORTALS = {"greenhouse": "https://job-boards.greenhouse.io/{0}", "lever": "https://jobs.lever.co/{0}",
-           "ashby": "https://jobs.ashbyhq.com/{0}", "workday": "https://{0}.{1}.myworkdayjobs.com/{2}"}
+           "ashby": "https://jobs.ashbyhq.com/{0}", "smartrecruiters": "https://jobs.smartrecruiters.com/{0}",
+           "workday": "https://{0}.{1}.myworkdayjobs.com/{2}"}
 
 
 def sheet_rows(companies, jobs, today):
@@ -375,16 +391,24 @@ def sheet_rows(companies, jobs, today):
     return company_rows, openings
 
 
-def sync_sheet(companies, jobs, today):
-    """Push to the Google Sheet when SHEET_WEBHOOK_URL is set. A failure is printed, never fatal: state is saved."""
+def sync_sheet(companies, jobs, today, required):
+    """Push companies and openings to the Google Sheet.
+    required (no-AI run, the sheet is the delivery): a missing URL or any failure stops the run before state is saved,
+    so the openings are retried next run. Otherwise (AI run, email is the delivery): skipped or printed, never fatal."""
     url = os.environ.get("SHEET_WEBHOOK_URL")
     if not url:
+        if required:
+            sys.exit("SHEET_WEBHOOK_URL is not set: the no-AI run delivers openings to the Google Sheet (README, Google Sheet)")
         return
     company_rows, openings = sheet_rows(companies, jobs, today)
     try:
         resp = http_json(url, {"token": os.environ.get("SHEET_TOKEN", ""), "companies": company_rows, "openings": openings})
+        if not (isinstance(resp, dict) and resp.get("ok")):
+            raise ValueError(f"sheet refused the update: {resp}")
         print(f"sheet: {resp}")
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:  # ValueError: a sign-in page instead of JSON, or ok=false
+        if required:
+            raise RuntimeError(f"sheet: update failed, state not saved: {e}") from e
         print(f"sheet: update failed: {e}")
 
 
@@ -456,36 +480,36 @@ def run(dry_run=False, preview=False, no_ai=False):
     years, have = shortlist.years_of_experience(resume, today), shortlist.resume_keywords(resume)
     for job in candidates:
         job["shortlist"] = shortlist.shortlist(job, have, years, today)
-    if no_ai:
-        ranked = sorted(candidates, key=lambda j: -j["shortlist"]["score"])
-        low = [j for j in ranked if j["shortlist"]["score"] < profile["min_shortlist"]]
-        # good jobs past top_n stay unseen and compete again next run; low ones are settled
-        jobs = [j for j in ranked if j not in low][:profile["top_n"]]
-        done |= {j["id"] for j in jobs + low}
+    attachments = []
+    if no_ai:  # every opening goes to the sheet, all bands: it is the tracking list
+        jobs = sorted(candidates, key=lambda j: -j["shortlist"]["score"])
+        done |= {j["id"] for j in jobs}
     else:
         jobs = evaluate_all(candidates, done, resume, profile, years)
+        if jobs:
+            base_pdf = OUT / safe_name(resume["name"])
+            compile_pdf(to_latex(resume), base_pdf)
+            attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
 
-    attachments = []
-    if jobs and not no_ai:
-        base_pdf = OUT / safe_name(resume["name"])
-        compile_pdf(to_latex(resume), base_pdf)
-        attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
-    if jobs:
-        if preview:
+    if preview:
+        if jobs:
             OUT.mkdir(exist_ok=True)
             (OUT / "digest.html").write_text(digest_html(jobs, attachments), encoding="utf-8")
-        else:
-            send_digest(jobs, attachments)
-    if preview:
-        print(f"preview: {len(jobs)} matches" + (f", written to {OUT / 'digest.html'}" if jobs else "") +
+        print(f"preview: {len(jobs)} openings" + (f", written to {OUT / 'digest.html'}" if jobs else "") +
               "; nothing sent or saved")
         return
-    print(f"done: emailed {len(jobs)} matches")
-    # state only after the email went out, so a failed send retries these jobs next run
+    # deliver first, state after: a failed delivery leaves these jobs unseen, so the next run retries them
+    if no_ai:
+        sync_sheet(companies, jobs, today, required=True)
+        print(f"done: {len(jobs)} openings in the sheet")
+    elif jobs:
+        send_digest(jobs, attachments)
+        print(f"done: emailed {len(jobs)} tailored resumes")
     STATE.mkdir(exist_ok=True)
     save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
     save(STATE / "companies.json", companies)
-    sync_sheet(companies, candidates, today)
+    if not no_ai:
+        sync_sheet(companies, candidates, today, required=False)
 
 
 def evaluate_all(candidates, done, resume, profile, years):
