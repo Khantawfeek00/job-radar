@@ -1,3 +1,4 @@
+/** @OnlyCurrentDoc  Limits the script to this one spreadsheet: it cannot open your other files. */
 /**
  * Job radar -> Google Sheet. Paste into the sheet's Extensions > Apps Script, then deploy as a web app
  * (README, "Google Sheet"). Each radar run POSTs {token, companies, openings} here.
