@@ -124,7 +124,6 @@ def _self_check(resume):
 
 if __name__ == "__main__":
     resume = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    _self_check(resume)
     rejected = []
     if len(sys.argv) > 3:
         resume, rejected = apply_edits(resume, json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")))

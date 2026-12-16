@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job radar</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(oklch(1 0 0), oklch(.2 .012 200));
+  --bar: light-dark(oklch(.965 .006 200), oklch(.235 .014 200));
+  --line: light-dark(oklch(.88 .01 200), oklch(.35 .015 200));
+  --edge: light-dark(oklch(.6 .02 200), oklch(.58 .02 200));
+  --ink: light-dark(oklch(.24 .02 210), oklch(.94 .008 200));
+  --soft: light-dark(oklch(.46 .02 210), oklch(.74 .015 200));
+  --accent: light-dark(oklch(.46 .09 195), oklch(.76 .1 190));
+  --on-accent: light-dark(oklch(1 0 0), oklch(.18 .03 200));
+  --tint: light-dark(oklch(.94 .025 195), oklch(.3 .035 195));
+  --bad: light-dark(oklch(.5 .17 27), oklch(.76 .13 25));
+  --warn: light-dark(oklch(.47 .1 70), oklch(.82 .11 80));
+  font: 1rem/1.5 system-ui, "Segoe UI", sans-serif;
+  accent-color: var(--accent);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); caret-color: var(--accent); }
+::selection { background: var(--tint); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 1.125rem; }
+h2 { font-size: 1.25rem; line-height: 1.3; }
+h3 { font-size: 1rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+.soft { color: var(--soft); max-width: 70ch; }
+.bad { color: var(--bad); } .warn { color: var(--warn); }
+
+header { position: sticky; top: 0; z-index: 1; background: var(--bar); border-bottom: 1px solid var(--line); }
+.bar { max-width: 56rem; margin: auto; padding: .75rem 1.5rem 0; display: grid; grid-template-columns: 1fr auto; gap: .5rem 1rem; align-items: center; }
+#status { min-height: 1.5rem; font-size: .9375rem; white-space: pre-line; overflow-wrap: anywhere; }
+nav { grid-column: 1 / -1; display: flex; gap: 1.5rem; }
+nav a { color: var(--soft); text-decoration: none; padding: .5rem 0; border-bottom: 2px solid transparent; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
+main { max-width: 56rem; margin: auto; padding: 2rem 1.5rem 6rem; }
+main > section { display: grid; gap: 3rem; }
+.group { display: grid; gap: 1rem; }
+.group > h2 + .soft { margin-top: -.75rem; }
+
+button { font: inherit; font-weight: 600; padding: .4375rem .875rem; border-radius: .375rem; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); cursor: pointer; transition: background-color .15s; white-space: nowrap; }
+button:enabled:hover { background: var(--tint); }
+button:enabled:active { background: var(--line); }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.main:enabled:hover { background: color-mix(in oklch, var(--accent), var(--ink) 18%); }
+button:disabled { cursor: default; background: transparent; color: var(--soft); border-color: var(--line); }
+button.plain { border-color: transparent; background: none; font-weight: 400; color: var(--soft); padding-inline: .5rem; }
+button.plain:enabled:hover { color: var(--bad); background: var(--bar); }
+
+.rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.rows > li { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.rows textarea { grid-column: 1 / -1; }
+label.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; cursor: pointer; }
+.switch { appearance: none; width: 2.75rem; height: 1.5rem; margin: 0; border-radius: 1rem; border: 1px solid var(--edge); background: var(--bar); cursor: pointer; display: grid; align-items: center; padding: 0 .1875rem; transition: background-color .15s; }
+.switch::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; background: var(--edge); transition: translate .15s cubic-bezier(.2, .8, .2, 1), background-color .15s; }
+.switch:checked { background: var(--accent); border-color: var(--accent); }
+.switch:checked::before { translate: 1.25rem; background: var(--on-accent); }
+
+label.field { display: grid; gap: .25rem; font-weight: 600; min-width: 0; }
+label.field .soft { font-weight: 400; font-size: .9375rem; }
+input:not(.switch), textarea { font: inherit; font-weight: 400; width: 100%; padding: .4375rem .625rem; color: inherit; background: var(--bg); border: 1px solid var(--edge); border-radius: .375rem; }
+textarea { resize: vertical; field-sizing: content; min-height: 4rem; }
+::placeholder { color: var(--soft); opacity: 1; }
+input[type=number] { width: 5rem; font-variant-numeric: tabular-nums; }
+.number { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+
+.chips { display: flex; flex-wrap: wrap; gap: .375rem; padding: .375rem; border: 1px solid var(--edge); border-radius: .375rem; }
+.chips:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.chip { display: inline-flex; align-items: center; background: var(--tint); border-radius: .25rem; padding-left: .5rem; overflow-wrap: anywhere; }
+.chip button { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; background: none; color: var(--soft); }
+.chip button:enabled:hover { color: var(--bad); }
+.chip svg { width: .75rem; height: .75rem; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.chips input { flex: 1 1 9rem; width: 9rem; border: 0; padding: .125rem .375rem; outline: 0; }
+
+.entry { display: grid; gap: 1rem; padding: 1.25rem 0; border-top: 1px solid var(--line); }
+.bullet { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: start; }
+.left { justify-self: start; }
+.time { font-variant-numeric: tabular-nums; }
+@media (max-width: 34rem) { .bar, main { padding-inline: 1rem; } .bullet { grid-template-columns: 1fr; } .bullet button { justify-self: start; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <h1>Job radar</h1>
+  <button class="main" id="save" disabled>Save</button>
+  <p id="status" role="status" style="grid-column: 1 / -1">Loading your settings…</p>
+  <nav aria-label="Pages"><a href="#workflows">Workflows</a><a href="#search">Job search</a><a href="#resume">Resume</a></nav>
+</div></header>
+<main>
+  <section id="page-workflows" hidden></section>
+  <section id="page-search" hidden></section>
+  <section id="page-resume" hidden></section>
+</main>
+<script>
+"use strict"
+const $ = (id) => document.getElementById(id)
+// text only ever goes in as text, never as HTML
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(props)) k in e ? e[k] = v : e.setAttribute(k, v)
+  e.append(...children.flat().filter((c) => c != null && c !== false))
+  return e
+}
+async function call(path, body) {
+  let r
+  try {
+    r = await fetch(path, body && { method: "POST", headers: { "X-Radar": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  } catch { throw Error("The dashboard is not running. Start it again with: python dashboard.py") }
+  const data = await r.json()
+  if (!r.ok) throw Error(data.error)
+  return data
+}
+
+// ---------- state ----------
+let s, saved, unsent, busy = false
+const edited = () => JSON.stringify([s.toggles, s.profile, s.resume])
+const dirty = () => s && edited() !== saved
+function say(text, kind = "soft") { $("status").textContent = text; $("status").className = kind }
+function changed() {
+  $("save").disabled = busy || !(dirty() || unsent)
+  $("save").textContent = busy ? "Saving…" : dirty() || !unsent ? "Save" : "Send to GitHub"
+  if (!busy) say(dirty() ? "You have changes that are not saved." : unsent ? "Some changes are only on this computer. The scheduled runs do not use them yet." : "Everything is saved and on GitHub.", dirty() || unsent ? "warn" : "soft")
+}
+function use(state) {
+  s = state; saved = edited(); unsent = state.unsent
+  drawWorkflows(); drawSearch(); drawResume(); changed()
+}
+$("save").onclick = async () => {
+  busy = true; changed(); say("Saving and sending to GitHub…")
+  const sentNow = edited()
+  try {
+    const r = await call("/api/save", { toggles: s.toggles, profile: s.profile, resume: s.resume, version: s.version })
+    busy = false
+    if (edited() === sentNow) use(r.state)
+    else { s.version = r.state.version; saved = sentNow; unsent = r.state.unsent; changed(); return }  // typed while saving: keep it
+    if (r.not_sent) say("Saved on this computer, but not sent to GitHub. " + r.not_sent, "bad")
+    else say("Saved and sent to GitHub. The next run uses it.")
+  } catch (e) { busy = false; changed(); say(e.message, "bad") }
+}
+addEventListener("beforeunload", (e) => { if (dirty()) e.preventDefault() })
+
+// ---------- form parts ----------
+function field(label, obj, key, { area, hint, ...props } = {}) {
+  const input = el(area ? "textarea" : "input", { value: obj[key] ?? "", ...props })
+  input.oninput = () => { obj[key] = input.value; changed() }
+  return el("label", { className: "field" }, label, hint && el("span", { className: "soft" }, hint), input)
+}
+function number(before, obj, key, after, min, max) {
+  const input = el("input", { type: "number", min, max, value: obj[key] })
+  input.oninput = () => { obj[key] = input.value === "" ? null : Number(input.value); changed() }
+  return el("label", { className: "number" }, before, input, after)
+}
+function cross() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path")
+  svg.setAttribute("viewBox", "0 0 12 12"); svg.setAttribute("aria-hidden", "true"); path.setAttribute("d", "M2 2l8 8M10 2l-8 8")
+  svg.append(path)
+  return svg
+}
+function chips(label, obj, key, { hint, lower } = {}) {
+  const box = el("div", { className: "chips" })
+  const input = el("input", { placeholder: "Type and press Enter", "aria-label": `Add to ${label}` })
+  const add = () => {
+    for (let w of input.value.split(",")) {
+      w = w.trim(); if (lower) w = w.toLowerCase()
+      if (w && !obj[key].includes(w)) obj[key].push(w)
+    }
+    input.value = ""; draw(); changed()
+  }
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(); input.focus() }
+    else if (e.key === "Backspace" && !input.value && obj[key].length) { obj[key].pop(); draw(); changed(); input.focus() }
+  }
+  input.onblur = () => { if (input.value.trim()) add() }
+  const draw = () => box.replaceChildren(...obj[key].map((w, i) => el("span", { className: "chip" }, w,
+    el("button", { type: "button", "aria-label": `Remove ${w}`, onclick: () => { obj[key].splice(i, 1); draw(); changed(); input.focus() } }, cross()))), input)
+  draw()
+  return el("div", { className: "group", style: "gap: .25rem", role: "group", "aria-label": label }, el("h3", {}, label), hint && el("p", { className: "soft" }, hint), box)
+}
+const group = (title, hint, ...children) => el("div", { className: "group" }, el("h2", {}, title), hint && el("p", { className: "soft" }, hint), ...children)
+
+// ---------- workflows ----------
+const NAMES = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby", smartrecruiters: "SmartRecruiters", workday: "Workday",
+  google_jobs: "Google Jobs", linkedin_jobs: "LinkedIn jobs", linkedin_posts: "LinkedIn hiring posts" }
+let gh
+function drawWorkflows() {
+  const rows = s.sources.map(({ name, companies }) => {
+    const on = el("input", { type: "checkbox", className: "switch", role: "switch", checked: s.toggles[name] === true })
+    on.onchange = () => { s.toggles[name] = on.checked; changed(); drawWorkflows.keys() }
+    return el("li", {}, el("label", { className: "line" }, el("span", {}, el("b", {}, NAMES[name] || name), el("br"),
+      el("span", { className: "soft" }, companies == null ? "Search through SerpApi, 2 searches per run" : `${companies} ${companies === 1 ? "company" : "companies"}`),
+      companies == null && el("span", { className: "bad", "data-key": name })), on))
+  })
+  $("page-workflows").replaceChildren(
+    group("Where to look for jobs", "Sources that are on run by themselves at 9 AM, 2 PM and 7 PM India time.", el("ul", { className: "rows" }, rows)),
+    group("Run now on GitHub", "These use the settings you last sent to GitHub.", el("ul", { className: "rows" },
+      runRow("find-jobs.yml", "Find jobs", "Adds new matching jobs to your Google Sheet. Takes about 8 minutes."),
+      runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
+      runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones."))),
+    group("Last runs", null, el("div", { id: "runs" })))
+  drawGithub()
+}
+drawWorkflows.keys = () => document.querySelectorAll("[data-key]").forEach((e) =>
+  e.textContent = gh && !gh.serpapi && s.toggles[e.dataset.key] ? ". Will fail: GitHub has no SERPAPI_API_KEY secret" : "")
+function runRow(file, name, what, links) {
+  const note = el("span", { className: "soft" }, what), go = el("button", { type: "button", "data-run": file, "aria-label": `Run ${name}` }, "Run")
+  const text = links && el("textarea", { placeholder: "Paste job links from your sheet, one per line", "aria-label": "Job links" })
+  const result = el("p", { role: "status", style: "grid-column: 1 / -1", hidden: true })
+  const tell = (t, kind) => { result.hidden = false; result.textContent = t; result.className = kind }
+  go.onclick = async () => {
+    if (dirty() || unsent) return tell("Save your changes first, or this run will use the old settings.", "bad")
+    go.disabled = true; tell("Starting…", "soft")
+    try { await call("/api/run", { workflow: file, links: text ? text.value : "" }); tell("Started. It shows under Last runs in a few seconds.", "soft"); setTimeout(loadGithub, 5000) }
+    catch (e) { tell(e.message, "bad") }
+    go.disabled = false
+  }
+  return el("li", {}, el("div", {}, el("b", {}, name), el("br"), note, el("span", { className: "bad", "data-missing": file })), go, text, result)
+}
+function drawGithub() {
+  const box = $("runs")
+  drawWorkflows.keys()
+  if (!gh) return box.replaceChildren(el("p", { className: "soft" }, "Reading from GitHub…"))
+  if (gh.error) return box.replaceChildren(el("p", { className: "bad" }, gh.error), el("button", { type: "button", onclick: loadGithub }, "Try again"))
+  for (const e of document.querySelectorAll("[data-missing]")) {
+    const missing = gh.missing[e.dataset.missing]
+    e.textContent = missing.length ? ` Cannot run yet. Add these secrets on GitHub: ${missing.join(", ")}.` : ""
+    document.querySelector(`[data-run="${e.dataset.missing}"]`).disabled = missing.length > 0
+  }
+  const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+  const result = (r) => r.status !== "completed" ? ["Running", "warn"] : r.conclusion === "success" ? ["Worked", "soft"] : r.conclusion === "cancelled" ? ["Cancelled", "soft"] : ["Failed", "bad"]
+  box.replaceChildren(gh.runs.length ? el("ul", { className: "rows" }, gh.runs.map((r) => el("li", {},
+    el("span", {}, el("a", { href: r.url, target: "_blank", rel: "noopener" }, r.name), el("br"),
+      el("span", { className: "soft time" }, when.format(new Date(r.createdAt)), r.event === "schedule" ? ", by itself" : ", started by hand")),
+    el("b", { className: result(r)[1] }, result(r)[0])))) : el("p", { className: "soft" }, "No runs yet. Start Find jobs above to see it here."),
+    el("button", { type: "button", className: "left", style: "margin-top: 1rem", onclick: loadGithub }, "Refresh"))
+}
+async function loadGithub() {
+  try { gh = await call("/api/github") } catch (e) { gh = { error: e.message, missing: {}, serpapi: true } }
+  drawGithub()
+}
+
+// ---------- job search ----------
+function drawSearch() {
+  const p = s.profile
+  $("page-search").replaceChildren(
+    group("Role", "A job is kept when its title has one of the first words and none of the second.",
+      chips("Titles to look for", p, "title_include", { lower: true }), chips("Titles to skip", p, "title_exclude", { lower: true }),
+      number("Skip titles that ask for more than", p, "max_years", "years", 0, 40)),
+    group("Location", "Jobs that are remote in India, or that just say “India”, are always included.",
+      chips("Cities", p, "career_site_locations", { lower: true, hint: "Add both spellings, such as bangalore and bengaluru." })),
+    group("Date", null, number("Show jobs posted in the last", p, "career_site_days", "days", 1, 45)),
+    el("p", { className: "soft" }, "Cities and days apply to company career sites. The Google and LinkedIn sources always search all of India and have their own limits of 2 to 7 days."))
+}
+
+// ---------- resume ----------
+function list(items, title, make, blank, addLabel) {
+  const box = el("div"), draw = () => box.replaceChildren(...items.map((item, i) => el("div", { className: "entry" }, make(item),
+    el("button", { type: "button", className: "plain left", onclick: () => { items.splice(i, 1); draw(); changed() } }, `Remove this ${title}`))),
+    el("button", { type: "button", onclick: () => { items.push(blank()); draw(); changed(); [...box.querySelectorAll(".entry")].at(-1).querySelector("input, textarea").focus() } }, addLabel))
+  draw()
+  return box
+}
+function bullets(part) {
+  const box = el("div", { className: "group", style: "gap: .5rem" })
+  const draw = () => box.replaceChildren(el("h3", {}, "Bullet points"), ...part.bullets.map((b, i) => {
+    const text = el("textarea", { value: b.text, "aria-label": `Bullet point ${i + 1}` })
+    text.oninput = () => { b.text = text.value; changed() }
+    return el("div", { className: "bullet" }, text, el("button", { type: "button", className: "plain", "aria-label": `Remove bullet point ${i + 1}`, onclick: () => { part.bullets.splice(i, 1); draw(); changed() } }, "Remove"))
+  }), el("button", { type: "button", className: "left", onclick: () => { part.bullets.push({ id: newId(), text: "" }); draw(); changed(); [...box.querySelectorAll("textarea")].at(-1).focus() } }, "Add a bullet point"))
+  draw()
+  return box
+}
+const newId = () => "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+const DATES = { placeholder: "Sep 2023 -- Present" }
+function drawResume() {
+  const r = s.resume, result = el("p", { role: "status", className: "soft" })
+  const show = el("button", { type: "button" }, "Preview PDF")
+  show.onclick = async () => {
+    show.disabled = true; result.className = "soft"; result.textContent = "Making the PDF…"
+    try {
+      const { pages } = await call("/api/preview", r)
+      result.className = pages === 1 ? "soft" : "bad"
+      result.replaceChildren(pages === 1 ? "It fits on one page. " : `It is ${pages} pages. Shorten it to one, or the tailored resumes will not be used. `,
+        el("a", { href: "/preview.pdf?" + Date.now(), target: "_blank" }, "Open the PDF"))
+    } catch (e) { result.className = "bad"; result.textContent = e.message }
+    show.disabled = false
+  }
+  $("page-resume").replaceChildren(
+    group("Your resume", "Job scores and tailored resumes use only what is written here.",
+      el("div", { className: "number" }, show, result),
+      el("div", { className: "two" }, field("Name", r, "name"), field("Title", r, "title")),
+      field("Summary", r, "summary", { area: true })),
+    group("Contact", null, list(r.contact, "contact", (c) => el("div", { className: "two" }, field("Text", c, "text"), link(c)), () => ({ text: "" }), "Add a contact")),
+    group("Skills", null, list(r.skills, "group", (g) => [field("Group", g, "group"), chips(`Skills in this group`, g, "items")], () => ({ group: "", items: [] }), "Add a skill group")),
+    group("Work experience", "Newest first. Write dates like “Sep 2023 -- Present”: your years of experience are counted from them.",
+      list(r.experience, "job", (e) => [el("div", { className: "two" }, field("Company", e, "org"), field("Role", e, "role"), field("Dates", e, "dates", DATES)), bullets(e)],
+        () => ({ org: "", role: "", dates: "", bullets: [] }), "Add a job")),
+    group("Projects", null, list(r.projects, "project", (p) => [el("div", { className: "two" }, field("Name", p, "name"), field("Dates", p, "dates"), field("Tech stack", p, "stack")), bullets(p)],
+      () => ({ name: "", dates: "", stack: "", bullets: [] }), "Add a project")),
+    group("Education", null, el("div", { className: "two" }, field("School", r.education, "school"), field("Degree", r.education, "degree"), field("Dates", r.education, "dates"), field("Grade", r.education, "grade"))),
+    group("Certifications", null, list(r.certifications, "certification", (c) => el("div", { className: "two" }, field("Name", c, "name"), field("Dates", c, "dates")), () => ({ name: "", dates: "" }), "Add a certification")),
+    group("Note for the AI", "Gemini reads this when it writes your pitch. It is not printed on the resume.", field("About you", s.profile, "candidate_note", { area: true })))
+}
+function link(c) {  // no link: no "url" at all, as in the file
+  const f = field("Link (optional)", { url: c.url }, "url", { placeholder: "https://" }), input = f.querySelector("input")
+  input.oninput = () => { if (input.value.trim()) c.url = input.value.trim(); else delete c.url; changed() }
+  return f
+}
+
+// ---------- pages ----------
+function page() {
+  const id = ["workflows", "search", "resume"].find((p) => "#" + p === location.hash) || "workflows"
+  for (const sec of document.querySelectorAll("main > section")) sec.hidden = sec.id !== "page-" + id
+  for (const a of document.querySelectorAll("nav a")) a.hash === "#" + id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")
+  scrollTo(0, 0)
+}
+addEventListener("hashchange", page)
+call("/api/state").then((state) => { use(state); page(); loadGithub() }, (e) => say(e.message, "bad"))
+</script>
+</body>
+</html>
