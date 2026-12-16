@@ -4,7 +4,8 @@
                                      Google Sheet. No AI, no email. Needs SHEET_WEBHOOK_URL, SHEET_TOKEN.
   python radar.py find NAME ...      the same, from these sources only (a file name in sources/, e.g. greenhouse)
                                      Without names: every source switched on in toggles.json.
-  python radar.py find --dry-run     print the fresh jobs with their score, send and save nothing
+  python radar.py find --dry-run     print the fresh jobs with their score and keep them in out/jobs.json for the dashboard;
+                                     nothing is sent, and the next real run still lists them
   python radar.py prepare LINK ...   for each job link: Gemini fit and pitch, tailored one-page resume PDF, all in one
                                      email. Needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD. Never applies.
   python radar.py prepare --preview LINK ...   same, but the email goes to out/digest.html
@@ -23,7 +24,7 @@ import sheet
 import shortlist
 import sources
 import tailor
-from common import ROOT, STATE, has_any, load, save
+from common import OUT, ROOT, STATE, has_any, load, save
 
 TOGGLES = ROOT / "toggles.json"
 SEEN_DAYS = 45
@@ -63,6 +64,7 @@ def prune_seen(seen, today):
 # ---------- gather ----------
 def read_companies(name, profile, companies, today):
     """Every job of every listed company on this platform. One bad company never stops the run."""
+    print(f"{name}: reading {sum(key.startswith(name + ':') for key in companies)} companies")
     jobs = []
     for key, c in sorted(companies.items()):
         ats, _, ref = key.partition(":")
@@ -154,6 +156,14 @@ def job_from_link(link, saved, companies, profile, today):
 
 
 # ---------- steps ----------
+def remember(path, jobs, today):
+    """Add these jobs to a file of found jobs, by link. Drops the old ones; "found" stays the day a job was first found."""
+    saved = load(path, {})
+    keep = prune_seen({url: j["found"] for url, j in saved.items()}, today)
+    path.parent.mkdir(exist_ok=True)
+    save(path, {url: saved[url] for url in keep} | {j["url"]: j | {"found": keep.get(j["url"], today.isoformat())} for j in jobs})
+
+
 def enabled():
     """The sources switched on in toggles.json. Edited by hand, so a mistake stops the run instead of skipping a source."""
     toggles = load(TOGGLES, {})
@@ -187,7 +197,9 @@ def find(names=(), dry_run=False):
     if dry_run:
         for j in jobs:
             print(f"  {'-' if 'unscored' in j else scores[j['id']]['score']} | {j['title']} | {j['company']} | {j['location']} | {j['posted']} | {j['url']}")
-        return
+        remember(OUT / "jobs.json", jobs, today)
+        print(f"done: {len(jobs)} openings, nothing sent")
+        return stop_if(failed)
 
     # deliver first, state after: a failed delivery leaves these jobs unseen, so the next run retries them
     sheet.sync(companies, [j | {"shortlist": scores[j["id"]]} for j in jobs], today, required=True)
@@ -195,14 +207,16 @@ def find(names=(), dry_run=False):
     STATE.mkdir(exist_ok=True)
     save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done | set(scores)})
     save(STATE / "companies.json", companies)
-    saved = load(STATE / "jobs.json", {})
-    keep = prune_seen({url: j["found"] for url, j in saved.items()}, today)
-    save(STATE / "jobs.json", {url: saved[url] for url in keep} | {j["url"]: j | {"found": today.isoformat()} for j in jobs})
+    remember(STATE / "jobs.json", jobs, today)
     if os.environ.get("GITHUB_OUTPUT"):
         best = [j["url"] for j in jobs if scores[j["id"]]["band"] != "Low" and "unscored" not in j and not re.search(r"\s", j["url"])]
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
             f.write(f"links={' '.join(best[:profile['max_prepare']])}\n")
-    if failed:  # the others are delivered and saved; fail the run so GitHub tells you
+    stop_if(failed)
+
+
+def stop_if(failed):  # the other sources are delivered and saved; fail the run so GitHub tells you
+    if failed:
         sys.exit("sources that failed:\n  " + "\n  ".join(failed))
 
 
@@ -217,7 +231,7 @@ def prepare(links, preview=False):
     profile = load(ROOT / "profile.json", None)
     resume = load(ROOT / "resume" / "resume.json", None)
     today = dt.date.today()
-    companies, saved = load(STATE / "companies.json", {}), load(STATE / "jobs.json", {})
+    companies, saved = load(STATE / "companies.json", {}), load(OUT / "jobs.json", {}) | load(STATE / "jobs.json", {})
     years, have = shortlist.years_of_experience(resume, today), shortlist.resume_keywords(resume)
 
     jobs, failed, links = [], [], list(dict.fromkeys(links))

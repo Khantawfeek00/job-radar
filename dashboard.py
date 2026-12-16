@@ -1,19 +1,23 @@
 """Dashboard to manage the job radar, on this computer only:  python dashboard.py
 
 Edits toggles.json, profile.json and resume/resume.json. Save also commits and pushes them, because the scheduled runs on
-GitHub read them from there. Starting workflows and showing runs needs the GitHub CLI (gh), signed in.
+GitHub read them from there. Starting workflows on GitHub and showing their runs needs the GitHub CLI (gh), signed in.
+Runs can also start here: python radar.py in the background, log in out/run.log.
 """
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import common
+import radar
 import shortlist
 import sources
 from resume import render
@@ -28,7 +32,9 @@ NUMBERS = {"max_years": (0, 40), "career_site_days": (1, 45)}  # 45: radar.SEEN_
 WORKFLOWS = {"find-jobs.yml": ["SHEET_WEBHOOK_URL", "SHEET_TOKEN"],
              "prepare-application.yml": ["GEMINI_API_KEY", "GMAIL_USER", "GMAIL_APP_PASSWORD"]}
 WORKFLOWS["find-and-prepare.yml"] = [s for needs in WORKFLOWS.values() for s in needs]
+HERE = {"find-jobs.yml": ["find", "--dry-run"], "prepare-application.yml": ["prepare"]}  # the same on this computer
 LOCK = threading.Lock()
+RUN = {}  # the last run on this computer: process, workflow, started
 
 
 class Refused(Exception):
@@ -139,7 +145,8 @@ def unsent():
 def state():
     settings = read()
     companies = [key.split(":")[0] for key in common.load(common.STATE / "companies.json", {})]
-    return settings | {"version": version(settings), "unsent": unsent(), "sources": [
+    missing = {w: [k for k in WORKFLOWS[w] if args[0] == "prepare" and not os.environ.get(k)] for w, args in HERE.items()}
+    return settings | {"version": version(settings), "unsent": unsent(), "missing_here": missing, "sources": [
         {"name": name, "companies": companies.count(name) if name in sources.BOARDS else None} for name in
         sorted(sources.ALL, key=lambda n: (n not in sources.BOARDS, -companies.count(n)))]}
 
@@ -154,18 +161,87 @@ def github():
             "missing": {w: [s for s in needs if have is not None and s not in have] for w, needs in WORKFLOWS.items()}}
 
 
+def job_links(workflow, links):
+    links = links.split() if workflow == "prepare-application.yml" else []
+    if workflow == "prepare-application.yml" and not (links and all(re.match(r"https?://", link) for link in links)):
+        raise Refused("Paste at least one job link. Each must start with https://")
+    return links
+
+
 def start(workflow, links):
     if workflow not in WORKFLOWS:
         raise Refused("There is no such workflow.")
-    args = ["gh", "workflow", "run", workflow, "--ref", "main"]
-    if workflow == "prepare-application.yml":
-        links = links.split()
-        if not links or not all(re.match(r"https?://", link) for link in links):
-            raise Refused("Paste at least one job link. Each must start with https://")
-        args += ["-f", f"links={' '.join(links)}"]
-    ok, out = run(*args)
+    links = job_links(workflow, links)
+    ok, out = run("gh", "workflow", "run", workflow, "--ref", "main", *(["-f", f"links={' '.join(links)}"] if links else []))
     if not ok:
         raise Refused(f"GitHub did not start it: {out}")
+
+
+# ---------- runs on this computer ----------
+def running():
+    return bool(RUN) and RUN["process"].poll() is None
+
+
+def start_here(workflow, links):
+    if workflow not in HERE:
+        raise Refused("This workflow runs only on GitHub.")
+    args = HERE[workflow] + job_links(workflow, links)
+    with LOCK:
+        if running():
+            raise Refused("A run is already going on this computer. Wait for it or stop it.")
+        common.OUT.mkdir(exist_ok=True)
+        with open(common.OUT / "run.log", "w", encoding="utf-8") as log:
+            RUN.update(workflow=workflow, started=time.time(), process=subprocess.Popen(
+                [sys.executable, "-u", "radar.py", *args], cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=log,
+                stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"}))
+
+
+def here():
+    """How the last run on this computer is going."""
+    last = dict(RUN)
+    if not last:
+        return {}
+    code = last["process"].poll()
+    lines = (common.OUT / "run.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()
+    return {"workflow": last["workflow"], "running": code is None, "worked": code == 0, "minutes": int((time.time() - last["started"]) // 60),
+            "log": "\n".join(lines[-1:] if code in (None, 0) else lines[-5:])}
+
+
+def stop_here():
+    if running():
+        RUN["process"].terminate()  # find writes only at its very end, so nothing is left half done
+        RUN["process"].wait(10)
+        RUN.clear()
+
+
+# ---------- found jobs ----------
+def jobs():
+    """Every job found in the last 45 days, scored against the resume as it is now.
+    Two lists: state/jobs.json from the runs on GitHub (these are in the sheet), out/jobs.json from runs here."""
+    resume, today = common.load(FILES["resume"], {}), dt.date.today()
+    years, have = shortlist.years_of_experience(resume, today), shortlist.resume_keywords(resume)
+    listed = common.load(common.STATE / "jobs.json", {}).values()
+    ids = {j["id"] for j in listed}
+    out = []
+    for j, in_sheet in [(j, True) for j in listed] + [(j, False) for j in common.load(common.OUT / "jobs.json", {}).values() if j["id"] not in ids]:
+        score, found = shortlist.shortlist(j, have, years, today), dt.date.fromisoformat(j["found"])
+        age = shortlist.age_days(j["posted"], found)  # searches say "5 hours ago", counted from the day it was found
+        out.append({k: j[k] for k in ("title", "company", "via", "found")} | {
+            "location": ", ".join(part.strip() for part in j["location"].split(",") if part.strip()),
+            "in_sheet": in_sheet, "url": j["url"] if re.match(r"https?://", j["url"]) else "",
+            "posted": None if age is None else (found - dt.timedelta(days=age)).isoformat(),
+            "score": None if "unscored" in j else score["score"], "band": "No score" if "unscored" in j else score["band"],
+            "why": j["unscored"] if "unscored" in j else "; ".join(score["knockouts"]) or (
+                "Missing: " + ", ".join(score["missing"]) if score["missing"] else "")})
+    return out
+
+
+def newest():
+    """Fetch what the runs on GitHub found since."""
+    with LOCK:
+        ok, out = run("git", "pull", "--ff-only")
+    if not ok:
+        raise Refused(f"Could not get the newest jobs from GitHub: {out}")
 
 
 def preview(resume):
@@ -213,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
         pages = {"/": lambda: self.reply((common.ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8"),
                  "/api/state": lambda: self.reply(state()),
                  "/api/github": lambda: self.reply(github()),
+                 "/api/here": lambda: self.reply(here()),
+                 "/api/jobs": lambda: self.reply(jobs()),
                  "/preview.pdf": lambda: self.reply((common.OUT / "preview.pdf").read_bytes(), "application/pdf")}
         self.handle_safely(pages.get(self.path.split("?")[0], lambda: self.reply({"error": "Not found"}, code=404)))
 
@@ -225,6 +303,15 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/run":
                 start(body["workflow"], body.get("links", ""))
                 self.reply({})
+            elif self.path == "/api/here":
+                start_here(body["workflow"], body.get("links", ""))
+                self.reply(here())
+            elif self.path == "/api/stop":
+                stop_here()
+                self.reply({})
+            elif self.path == "/api/newest":
+                newest()
+                self.reply(jobs())
             elif self.path == "/api/preview":
                 self.reply({"pages": preview(body)})
             else:
@@ -247,4 +334,4 @@ if __name__ == "__main__":
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        stop_here()

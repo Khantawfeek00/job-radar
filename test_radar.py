@@ -338,6 +338,22 @@ class RadarTest(unittest.TestCase):
         send.assert_not_called()  # find never emails: the sheet is the list
         return post
 
+    def test_dry_run_keeps_jobs_for_the_dashboard_only(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(radar, "STATE", Path(tmp) / "state"), \
+                mock.patch.object(radar, "OUT", Path(tmp) / "out"), google([serp("Java Developer", company="Acme")]), \
+                mock.patch.object(common, "http_json") as post:
+            kept = Path(tmp) / "out" / "jobs.json"
+            radar.find(["google_jobs"], dry_run=True)
+            jobs = json.loads(kept.read_text())
+            self.assertEqual([j["company"] for j in jobs.values()], ["Acme"])
+            for j in jobs.values():
+                j["found"] = first = (dt.date.today() - dt.timedelta(days=3)).isoformat()
+            kept.write_text(json.dumps(jobs | {"old": {"found": "2020-01-01"}}))
+            radar.find(["google_jobs"], dry_run=True)  # found again: keeps its first day; too old: gone
+            self.assertEqual([j["found"] for j in json.loads(kept.read_text()).values()], [first])
+            post.assert_not_called()
+            self.assertFalse((Path(tmp) / "state").exists())  # so the next real run still puts it in the sheet
+
     def test_find_sends_every_opening_to_sheet_best_first(self):
         good, fair, out = (serp("Java Developer", company=c) for c in ("Good", "Fair", "Out"))
         good["description"] = "Requirements\n3+ years of experience in Java\nSpring Boot, Kafka, Redis\nDocker, Kubernetes"
