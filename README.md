@@ -3,15 +3,18 @@
 Three times a day, GitHub Actions collects fresh roles that match your resume, scores each one, and adds them to a
 Google Sheet with apply links: your list for tracking applications. For the jobs you pick, a second workflow emails you
 a tailored resume and pitch per job.
-Jobs come from two sources:
 
-- **Company career sites (free, no key, no quota):** the public job feeds of companies on Greenhouse, Lever, Ashby,
-  SmartRecruiters and Workday, listed in `state/companies.json` (89, each checked to have openings in India: Okta,
-  Freshworks, Swiggy, Bosch, Tekion, Zeta, Razorpay, Groww, Meesho, Paytm, Smartsheet, Fivetran, Snowflake and more).
-- **Google Jobs via SerpApi (off for now):** searches across job boards too. Every Greenhouse, Lever, Ashby, SmartRecruiters or Workday
-  apply link it returns adds that company to `state/companies.json`, so the free list grows by itself. LinkedIn and
-  Naukri listings are dropped (`blocked_sources`). The code stays; set `"use_serpapi": true` in `profile.json`
-  and add the `SERPAPI_API_KEY` secret to turn it on.
+Jobs come from these sources, one Python file each in `sources/`:
+
+| Source | Reads | Runs | Cost |
+|---|---|---|---|
+| `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `workday` | the public job feeds of the companies in `state/companies.json` (88) | 3x a day | free, no key |
+| `google_jobs` | Google Jobs through SerpApi, without LinkedIn and Naukri (`blocked_sources`); also adds new companies to the list | by hand | 2 searches |
+| `linkedin_jobs` | LinkedIn listings, as Google Jobs shows them | by hand | 2 searches |
+| `linkedin_posts` | "We are hiring" posts from the past week, as Google shows them; no score, only the first lines are known | by hand | 2 searches |
+
+The last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a month) and use one search per entry in
+`search_terms`. Nothing opens LinkedIn itself: it blocks scripts, and automated reading is against its terms.
 
 Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities).
 
@@ -24,13 +27,18 @@ You click apply and submit yourself: no bot ever logs in to a job portal, so the
 
 ## Workflows
 
-Small workflows that each do one thing, and parents that chain them:
+Small workflows that each do one thing, and others that reuse them:
 
 ```mermaid
 flowchart TD
-    cron([3x a day]) --> find
-    parent["Find and prepare<br/>find-and-prepare.yml"] -->|1| find["Find jobs<br/>find-jobs.yml"]
-    parent -->|2, best new links| prep["Prepare application<br/>prepare-application.yml"]
+    subgraph one["One workflow per source"]
+        direction LR
+        gh["Find: Greenhouse"] ~~~ wd["Find: Workday"] ~~~ li["Find: LinkedIn jobs"] ~~~ more["..."]
+    end
+    cron([3x a day, free sources]) --> find
+    one -->|its source name| find["Find jobs"]
+    parent["Find and prepare"] -->|1| find
+    parent -->|2, best new links| prep["Prepare application"]
     you([You, with links from the sheet]) --> prep
     find --> sheet[(Google Sheet)]
     prep --> mail[/Email: resume PDF + pitch per job/]
@@ -38,27 +46,37 @@ flowchart TD
 
 | Workflow | Starts | Does | Input / output | Secrets |
 |---|---|---|---|---|
-| **Find jobs** | 3x a day, by hand, or from another workflow | career sites, score, Google Sheet | out: `links`, the best new jobs | `SHEET_*` |
+| **Find jobs** | 3x a day, by hand, or from another workflow | read sources, score, Google Sheet | in: `sources` (empty = the daily ones); out: `links`, the best new jobs | `SHEET_*` |
+| **Find: ...** (one per source) | by hand | Find jobs with that source only | | `SHEET_*`, some `SERPAPI_API_KEY` |
 | **Prepare application** | by hand, or from another workflow | Gemini fit and pitch, tailored one-page PDF, email | in: `links`, separated by spaces | `GEMINI_API_KEY`, `GMAIL_*` |
-| **Find and prepare** | by hand | Find jobs, then Prepare application for at most `max_prepare` (6) new High and Medium jobs | | all of the above |
+| **Find and prepare** | by hand | Find jobs, then Prepare application for at most `max_prepare` (6) new High and Medium jobs | | `SHEET_*`, `GEMINI_API_KEY`, `GMAIL_*` |
 
 **Prepare application** takes any link from the sheet, and any Greenhouse, Lever, Ashby, SmartRecruiters or Workday job link
 you found elsewhere. It prepares every link you give it, whatever its score.
 
-**Add a workflow:** copy `find-and-prepare.yml` and chain the steps you need:
+### Add a source
 
-```yaml
-jobs:
-  find:
-    uses: ./.github/workflows/find-jobs.yml
-    secrets: inherit
-  my-step:
-    needs: find
-    uses: ./.github/workflows/my-step.yml      # your file needs "on: workflow_call"
-    with:
-      links: ${{ needs.find.outputs.links }}
-    secrets: inherit
-```
+Two new files; nothing existing changes. Filtering, scoring, duplicates, the sheet and saving are done for every source.
+
+1. `sources/mysite.py`:
+
+   ```python
+   import common
+
+   DAILY = True      # part of the scheduled run; False = only when you start it
+
+
+   def search(profile):
+       data = common.http_json("https://example.com/jobs.json")
+       return [common.new_job(j["company"], j["title"], j["city"], j["date"], j["url"], "My site", j["text"]) for j in data]
+   ```
+
+2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and `sources: mysite`.
+
+Try it with `python radar.py find --dry-run mysite`. `sources/__init__.py` describes the rest, such as platforms read company
+by company. If a source breaks, the others still deliver, and the run then fails with that source's error.
+
+To chain steps in another way, copy `find-and-prepare.yml`.
 
 ## How it works
 
@@ -166,13 +184,12 @@ GitHub emails you about the failed run. Prepare application delivers by email an
 
 1. Create a **private** GitHub repo and push this folder to it.
 2. Get the keys:
-   - SerpApi (optional): sign up at serpapi.com. The free plan (250 searches/month) covers 3 runs x 2 searches x 30 days = 180.
-     Skip it to use career sites only; you then lose job-board results and automatic discovery of new companies.
+   - SerpApi (only for `google_jobs` and the LinkedIn sources): sign up at serpapi.com. Free plan: 250 searches a month.
    - Gemini: create an API key in Google AI Studio. `gemini-4-hydrogen` has a free tier; `gemini-4-neon` needs billing (set `GEMINI_MODEL` to switch).
    - Gmail (Prepare application only): turn on 2-Step Verification, then create an App Password (Google Account > Security > App passwords).
 3. Repo > Settings > Secrets and variables > Actions > New repository secret:
    `SHEET_WEBHOOK_URL` + `SHEET_TOKEN` (Google Sheet, needed). For Prepare application also `GEMINI_API_KEY`,
-   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`. `SERPAPI_API_KEY` only with `use_serpapi`.
+   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`. `SERPAPI_API_KEY` for `google_jobs` and the LinkedIn sources.
    Optional variable `GEMINI_MODEL` to switch models.
 4. Actions tab > Find jobs > Run workflow, to test once by hand.
 
@@ -184,6 +201,7 @@ Keys go in `.env` (git-ignored, one `KEY=value` per line): `SHEET_WEBHOOK_URL`, 
 ```
 python -m unittest -v
 python radar.py find --dry-run            # no keys needed; prints fresh jobs with their score, sends and saves nothing
+python radar.py find --dry-run lever      # the same, from one source
 python radar.py find                      # writes to the sheet (SHEET_WEBHOOK_URL, SHEET_TOKEN)
 python radar.py prepare --preview LINK    # GEMINI_API_KEY and pdflatex; email written to out/digest.html, not sent
 python radar.py prepare LINK LINK         # also needs the Gmail keys
@@ -193,9 +211,8 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 ## Change what it looks for
 
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
-- Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `use_serpapi`,
-  `blocked_sources`: `profile.json`.
-  Each extra search term costs 90 SerpApi searches a month (and 1 more request per Workday site per run).
+- Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `blocked_sources`:
+  `profile.json`. Each extra search term costs 1 more SerpApi search per run of a source that uses it.
 - Companies: `state/companies.json`. Add one by hand with the key from its apply link: `greenhouse:<slug>`
   (boards.greenhouse.io/<slug>), `lever:<slug>` (jobs.lever.co/<slug>), `ashby:<slug>` (jobs.ashbyhq.com/<slug>),
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),
@@ -207,12 +224,13 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 ## Costs and limits
 
 - GitHub Actions: a private repo gets 2,000 free minutes a month; Find jobs takes about 3 minutes (3 runs a day: about 270 a month).
-- SerpApi: free plan is a hard cap. If it runs out, the run fails and GitHub emails you; nothing is lost.
+- SerpApi: free plan is a hard cap. If it runs out, the sources that use it fail and GitHub emails you; the free ones go on.
 - Gemini: the `gemini-4-hydrogen` free tier allows 20 calls a day. One job is one call. Links over the limit are reported as not prepared.
-- Google Jobs dates are relative ("5 hours ago"), so "fresh" means up to 2 days old.
+- Google Jobs dates are relative ("5 hours ago"), so "fresh" means up to 2 days old. Many LinkedIn listings have no date;
+  they are kept and listed once, so some are old. Post dates are exact: they come from the post's link.
 - Career sites: no key and no quota. Each run makes about one request per company, 1 second apart (about 3 minutes
   for 89 sites), the same load as a person opening each careers page once. Only the public job feeds are read; nothing logs in.
 - Many Workday sites answer scripts with "429 Too Many Requests" from the first request. The radar does not try to get
   around that: it skips the site and drops it after 3 runs. Greenhouse, Lever, Ashby and SmartRecruiters feeds have no such block.
 - Coverage: career sites only find companies on the list. A test run on 89 sites read 11,259 openings and found
-  11 fresh matches in India (7 days); with 41 sites it found 3. SerpApi, when on, finds job-board posts and adds companies.
+  11 fresh matches in India (7 days); with 41 sites it found 3.

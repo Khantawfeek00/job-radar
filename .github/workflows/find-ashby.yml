@@ -1,0 +1,14 @@
+name: "Find: Ashby"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    with:
+      sources: ashby
+    secrets: inherit

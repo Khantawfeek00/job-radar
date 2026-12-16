@@ -1,0 +1,14 @@
+name: "Find: Google Jobs"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    with:
+      sources: google_jobs   # needs SERPAPI_API_KEY; uses 2 searches
+    secrets: inherit

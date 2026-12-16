@@ -1,0 +1,14 @@
+name: "Find: LinkedIn posts"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    with:
+      sources: linkedin_posts   # needs SERPAPI_API_KEY; uses 2 searches
+    secrets: inherit

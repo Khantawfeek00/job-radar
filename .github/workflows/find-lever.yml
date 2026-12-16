@@ -1,0 +1,14 @@
+name: "Find: Lever"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    with:
+      sources: lever
+    secrets: inherit
