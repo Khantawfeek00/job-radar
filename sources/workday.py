@@ -6,7 +6,6 @@ import time
 
 import common
 
-DAILY = True
 LINK = re.compile(r"([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)")
 PORTAL = "https://{0}.{1}.myworkdayjobs.com/{2}"
 API = "https://{0}.{1}.myworkdayjobs.com/wday/cxs/{0}/{2}"

@@ -1,11 +1,8 @@
-"""Job sources: one file each, found by file name. To add one, add a file here; no other file changes.
+"""Job sources: one file each, found by file name. To add one, add a file here and switch it on in toggles.json; no
+other code changes.
 
 A source reads one place and returns jobs (common.new_job). It does not filter, score, dedupe or save: radar.py does that
-for every source. A file defines:
-
-  DAILY = True           part of the scheduled run; False = only when named (python radar.py find <name>)
-
-and one of these:
+for every source. A file defines one of these:
 
   search(profile)        one search that returns jobs. Optional DAYS = oldest job to keep (default: career_site_days)
 

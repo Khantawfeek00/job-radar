@@ -1,15 +1,15 @@
 name: Find jobs
 
 # Reusable step: job sources -> shortlist score -> Google Sheet. No AI, no email.
-# Runs by itself 3x a day with every daily source (DAILY = True in sources/*.py, all free), by hand, or inside another
-# workflow: the "Find: ..." ones name their source. A caller can use the output "links" (the best new jobs).
+# Runs by itself 3x a day with every source switched on in toggles.json, by hand, or inside another workflow: the
+# "Find: ..." ones name their source, which then runs whatever its switch says. A caller can use the output "links" (the best new jobs).
 on:
   schedule:
     - cron: "30 3,8,13 * * *"   # 09:00, 14:00, 19:00 IST (cron is UTC)
   workflow_dispatch:
     inputs:
       sources:
-        description: File names in sources/, separated by spaces (empty = every daily source)
+        description: File names in sources/, separated by spaces (empty = those switched on in toggles.json)
         type: string
   workflow_call:
     inputs:

@@ -3,7 +3,6 @@ Its apply links also add new companies to state/companies.json, which the free s
 import common
 from sources._serpapi import google
 
-DAILY = False
 DAYS = 2
 
 

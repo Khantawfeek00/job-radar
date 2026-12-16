@@ -4,7 +4,6 @@ import re
 
 import common
 
-DAILY = True
 LINK = re.compile(r"jobs\.lever\.co/([\w.-]+)")
 PORTAL = "https://jobs.lever.co/{0}"
 

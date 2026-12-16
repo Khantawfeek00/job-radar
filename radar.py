@@ -3,6 +3,7 @@
   python radar.py find               find fresh jobs that fit the resume, score them (shortlist.py), list them in the
                                      Google Sheet. No AI, no email. Needs SHEET_WEBHOOK_URL, SHEET_TOKEN.
   python radar.py find NAME ...      the same, from these sources only (a file name in sources/, e.g. greenhouse)
+                                     Without names: every source switched on in toggles.json.
   python radar.py find --dry-run     print the fresh jobs with their score, send and save nothing
   python radar.py prepare LINK ...   for each job link: Gemini fit and pitch, tailored one-page resume PDF, all in one
                                      email. Needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD. Never applies.
@@ -24,6 +25,7 @@ import sources
 import tailor
 from common import ROOT, STATE, has_any, load, save
 
+TOGGLES = ROOT / "toggles.json"
 SEEN_DAYS = 45
 # "10+ yrs", "10 to 12 years", "5-8 Yrs": group 1 is the lower bound the job asks for
 YEARS_RE = re.compile(r"\b(\d{1,2})\s*(?:\+|-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b", re.I)
@@ -146,13 +148,26 @@ def job_from_link(link, saved, companies, profile, today):
 
 
 # ---------- steps ----------
+def enabled():
+    """The sources switched on in toggles.json. Edited by hand, so a mistake stops the run instead of skipping a source."""
+    toggles = load(TOGGLES, {})
+    wrong = [n for n, on in toggles.items() if n not in sources.ALL or not isinstance(on, bool)]
+    if wrong:
+        sys.exit(f"toggles.json: check {', '.join(wrong)}. Names: {', '.join(sources.ALL)}. Values: true or false")
+    off = [n for n in sources.ALL if not toggles.get(n)]
+    if off:
+        print(f"off in toggles.json: {', '.join(off)}")
+    return [n for n, on in toggles.items() if on]
+
+
 def find(names=(), dry_run=False):
-    """Fresh jobs from the named sources (default: every DAILY one) -> Google Sheet. Saves each job to state/jobs.json, so prepare can work from its link alone.
+    """Fresh jobs from the named sources (default: those switched on) -> Google Sheet.
+    Saves each job to state/jobs.json, so prepare can work from its link alone.
     In GitHub Actions, outputs links: the best new jobs (High and Medium, at most max_prepare), for prepare."""
     unknown = [n for n in names if n not in sources.ALL]
     if unknown:
         sys.exit(f"no source named {', '.join(unknown)}; there are: {', '.join(sources.ALL)}")
-    names = names or [n for n, src in sources.ALL.items() if src.DAILY]
+    names = names or enabled()
     profile = load(ROOT / "profile.json", None)
     resume = load(ROOT / "resume" / "resume.json", None)
     today = dt.date.today()

@@ -3,7 +3,6 @@ Costs one search per search term."""
 from sources._serpapi import google
 from sources.google_jobs import to_job
 
-DAILY = False
 DAYS = 2
 
 

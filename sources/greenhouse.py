@@ -3,7 +3,6 @@ import re
 
 import common
 
-DAILY = True
 LINK = re.compile(r"(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_app\?for=)?([\w-]+)")
 PORTAL = "https://job-boards.greenhouse.io/{0}"
 

@@ -6,15 +6,36 @@ a tailored resume and pitch per job.
 
 Jobs come from these sources, one Python file each in `sources/`:
 
-| Source | Reads | Runs | Cost |
+| Source | Reads | Switch | Cost per run |
 |---|---|---|---|
-| `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `workday` | the public job feeds of the companies in `state/companies.json` (88) | 3x a day | free, no key |
-| `google_jobs` | Google Jobs through SerpApi, without LinkedIn and Naukri (`blocked_sources`); also adds new companies to the list | by hand | 2 searches |
-| `linkedin_jobs` | LinkedIn listings, as Google Jobs shows them | by hand | 2 searches |
-| `linkedin_posts` | "We are hiring" posts from the past week, as Google shows them; no score, only the first lines are known | by hand | 2 searches |
+| `greenhouse` | public job feeds of the Greenhouse companies in `state/companies.json` | on | free, no key |
+| `lever` | public job feeds of the Lever companies in `state/companies.json` | on | free, no key |
+| `ashby` | public job feeds of the Ashby companies in `state/companies.json` | on | free, no key |
+| `smartrecruiters` | public job feeds of the SmartRecruiters companies in `state/companies.json` | on | free, no key |
+| `workday` | public job feeds of the Workday companies in `state/companies.json` | on | free, no key |
+| `google_jobs` | Google Jobs through SerpApi, without LinkedIn and Naukri (`blocked_sources`); also adds new companies to the list | off | 2 searches |
+| `linkedin_jobs` | LinkedIn listings, as Google Jobs shows them | off | 2 searches |
+| `linkedin_posts` | "We are hiring" posts from the past week, as Google shows them; no score, only the first lines are known | off | 2 searches |
 
 The last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a month) and use one search per entry in
 `search_terms`. Nothing opens LinkedIn itself: it blocks scripts, and automated reading is against its terms.
+
+### Switch sources on and off
+
+`toggles.json` has one switch per source. Open it on GitHub, click the pencil, change `true` or `false`, commit:
+
+```json
+{
+  "greenhouse": true,
+  "lever": false
+}
+```
+
+- **On:** the source is part of the scheduled run (3x a day) and of Find and prepare. **Off, or not listed:** it is skipped.
+- A source's own workflow ("Find: Lever") always runs when you start it, also when its switch is off.
+- A wrong name or value stops the run with a message, so a typo cannot silently skip a source.
+- `google_jobs`, `linkedin_jobs` and `linkedin_posts` use 2 searches each per run: about 180 a month each when on. The free
+  plan's 250 cover one of them.
 
 Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities).
 
@@ -35,7 +56,7 @@ flowchart TD
         direction LR
         gh["Find: Greenhouse"] ~~~ wd["Find: Workday"] ~~~ li["Find: LinkedIn jobs"] ~~~ more["..."]
     end
-    cron([3x a day, free sources]) --> find
+    cron([3x a day, sources on in toggles.json]) --> find
     one -->|its source name| find["Find jobs"]
     parent["Find and prepare"] -->|1| find
     parent -->|2, best new links| prep["Prepare application"]
@@ -46,7 +67,7 @@ flowchart TD
 
 | Workflow | Starts | Does | Input / output | Secrets |
 |---|---|---|---|---|
-| **Find jobs** | 3x a day, by hand, or from another workflow | read sources, score, Google Sheet | in: `sources` (empty = the daily ones); out: `links`, the best new jobs | `SHEET_*` |
+| **Find jobs** | 3x a day, by hand, or from another workflow | read sources, score, Google Sheet | in: `sources` (empty = those on in `toggles.json`); out: `links`, the best new jobs | `SHEET_*` |
 | **Find: ...** (one per source) | by hand | Find jobs with that source only | | `SHEET_*`, some `SERPAPI_API_KEY` |
 | **Prepare application** | by hand, or from another workflow | Gemini fit and pitch, tailored one-page PDF, email | in: `links`, separated by spaces | `GEMINI_API_KEY`, `GMAIL_*` |
 | **Find and prepare** | by hand | Find jobs, then Prepare application for at most `max_prepare` (6) new High and Medium jobs | | `SHEET_*`, `GEMINI_API_KEY`, `GMAIL_*` |
@@ -56,14 +77,12 @@ you found elsewhere. It prepares every link you give it, whatever its score.
 
 ### Add a source
 
-Two new files; nothing existing changes. Filtering, scoring, duplicates, the sheet and saving are done for every source.
+Two new files and a switch; no existing code changes. Filtering, scoring, duplicates, the sheet and saving are done for every source.
 
 1. `sources/mysite.py`:
 
    ```python
    import common
-
-   DAILY = True      # part of the scheduled run; False = only when you start it
 
 
    def search(profile):
@@ -72,6 +91,7 @@ Two new files; nothing existing changes. Filtering, scoring, duplicates, the she
    ```
 
 2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and `sources: mysite`.
+3. `toggles.json`: add `"mysite": true` to include it in the scheduled run.
 
 Try it with `python radar.py find --dry-run mysite`. `sources/__init__.py` describes the rest, such as platforms read company
 by company. If a source breaks, the others still deliver, and the run then fails with that source's error.

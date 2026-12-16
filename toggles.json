@@ -1,0 +1,10 @@
+{
+  "greenhouse": true,
+  "lever": true,
+  "ashby": true,
+  "smartrecruiters": true,
+  "workday": true,
+  "google_jobs": false,
+  "linkedin_jobs": false,
+  "linkedin_posts": false
+}

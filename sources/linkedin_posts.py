@@ -6,7 +6,6 @@ import re
 import common
 from sources._serpapi import google
 
-DAILY = False
 DAYS = 7
 SEEKER = re.compile(r"\b(open ?to ?work|actively (applying|looking|seeking)|(looking|searching) for (a |an |my )?(new |next )?"
                     r"(job|role|opportunit|position)|seeking (a |an )?(new )?(job|role|opportunit|position))", re.I)

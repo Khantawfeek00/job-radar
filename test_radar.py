@@ -109,25 +109,33 @@ class RadarTest(unittest.TestCase):
     def test_every_source_file_follows_the_contract(self):
         for name, src in sources.ALL.items():
             with self.subTest(source=name):
-                self.assertIsInstance(src.DAILY, bool)
                 self.assertNotEqual(hasattr(src, "board"), hasattr(src, "search"), "exactly one of board() and search()")
                 if hasattr(src, "board"):
                     self.assertTrue(src.LINK.groups and src.PORTAL.format(*["x"] * src.LINK.groups))
 
     def test_a_new_source_needs_no_other_change(self):
-        new = mock.Mock(spec=["DAILY", "search"], DAILY=True,
-                        search=lambda profile: [common.new_job("New", "Java Developer", "Pune", "1 day ago", "https://n/1", "N")])
-        broken = mock.Mock(spec=["DAILY", "search"], DAILY=True, search=mock.Mock(side_effect=IndexError("site changed")))
+        new = mock.Mock(spec=["search"], search=lambda profile: [common.new_job("New", "Java Developer", "Pune", "1 day ago", "https://n/1", "N")])
+        broken = mock.Mock(spec=["search"], search=mock.Mock(side_effect=IndexError("site changed")))
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(radar, "STATE", Path(tmp)), \
                 mock.patch.dict(sources.ALL, {"broken": broken, "new": new}, clear=True), \
-                mock.patch.object(sheet, "sync") as sync:
+                mock.patch.object(radar, "TOGGLES", Path(tmp) / "toggles.json"), mock.patch.object(sheet, "sync") as sync:
+            (Path(tmp) / "toggles.json").write_text('{"broken": true, "new": true}')
             with self.assertRaisesRegex(SystemExit, "broken: IndexError: site changed"):  # reported, after the rest is done
                 radar.find()
             self.assertEqual([j["company"] for j in sync.call_args.args[1]], ["New"])
             self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 1)
 
-    def test_daily_run_costs_no_searches(self):
-        self.assertEqual({n for n, src in sources.ALL.items() if src.DAILY}, set(sources.BOARDS))
+    def test_toggles(self):
+        radar.enabled()  # the real toggles.json is valid: a typo made on GitHub fails here, before any work
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(radar, "TOGGLES", Path(tmp) / "toggles.json"):
+            radar.TOGGLES.write_text('{"greenhouse": true, "lever": false}')
+            self.assertEqual(radar.enabled(), ["greenhouse"])  # off, and not listed, are both off
+            for mistake in ('{"grenhouse": true}', '{"greenhouse": "true"}'):
+                radar.TOGGLES.write_text(mistake)
+                with self.assertRaisesRegex(SystemExit, "toggles.json: check gre"):
+                    radar.enabled()
+
+    def test_unknown_source_name_stops(self):
         with self.assertRaisesRegex(SystemExit, "no source named nope; there are: ashby"):
             radar.find(["nope"])
 

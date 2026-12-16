@@ -4,7 +4,6 @@ import time
 
 import common
 
-DAILY = True
 LINK = re.compile(r"jobs\.smartrecruiters\.com/([\w-]+)")
 PORTAL = "https://jobs.smartrecruiters.com/{0}"
 
