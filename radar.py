@@ -1,14 +1,14 @@
-"""Job radar: find fresh jobs that fit the resume, score them, and list them in a Google Sheet;
-with AI, also tailor the resume per job and email the tailored PDFs.
+"""Job radar, in two steps that run on their own or one after the other (.github/workflows):
 
-Job sources: company career sites listed in state/companies.json (free public feeds, no key, no quota) and,
-when SERPAPI_API_KEY is set, Google Jobs via SerpApi, whose apply links also add new companies to that list.
+  python radar.py find               find fresh jobs that fit the resume, score them (shortlist.py), list them in the
+                                     Google Sheet. No AI, no email. Needs SHEET_WEBHOOK_URL, SHEET_TOKEN.
+  python radar.py find --dry-run     no keys needed: print the fresh jobs with their score, send and save nothing
+  python radar.py prepare LINK ...   for each job link: Gemini fit and pitch, tailored one-page resume PDF, all in one
+                                     email. Needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD. Never applies.
+  python radar.py prepare --preview LINK ...   same, but the email goes to out/digest.html
 
-  python radar.py             full run (needs GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD; SERPAPI_API_KEY optional)
-  python radar.py --dry-run   no Gemini, no email, no state writes; prints fresh matches
-  python radar.py --preview   full run, but the email goes to out/digest.html instead of Gmail and no state is saved
-  python radar.py --no-ai     no Gemini, no PDFs, no email: every opening, with its shortlist score, goes to the
-                              Google Sheet (needs SHEET_WEBHOOK_URL, SHEET_TOKEN; combines with --preview)
+Job sources: company career sites listed in state/companies.json (free public feeds, no key, no quota) and, when
+profile.json use_serpapi is true, Google Jobs via SerpApi, whose apply links also add new companies to that list.
 """
 import datetime as dt
 import html
@@ -218,12 +218,43 @@ def describe(job):
     d = http_json(job.pop("detail"))
     if "jobPostingInfo" in d:  # Workday
         info = d["jobPostingInfo"]
+        job["title"] = info.get("title") or job["title"]
         job["location"] = "; ".join([info.get("location") or ""] + (info.get("additionalLocations") or []))
         job["description"] = strip_html(info.get("jobDescription"))
     elif "jobAd" in d:  # SmartRecruiters
         job["description"] = "\n".join(strip_html(sec.get("text")) for sec in d["jobAd"].get("sections", {}).values())
     else:  # Greenhouse
         job["description"] = strip_html(d.get("content"))
+
+
+def job_from_link(link, saved, companies, profile, today):
+    """The job behind an apply link: as find saved it, else read now from its career site."""
+    if link in saved:
+        return dict(saved[link])
+    key = site_key(link)
+    if not key:
+        raise ValueError("not a job find has listed, nor a Greenhouse, Lever, Ashby, SmartRecruiters or Workday link")
+    key = next((k for k in companies if k.lower() == key.lower()), key)  # links vary in case: BoschGroup, boschgroup
+    ats, _, ref = key.partition(":")
+    name = companies.get(key, {}).get("name") or ref.split("|")[0]
+    if ats == "workday":  # its list is search results only, so go straight to the posting
+        tenant, wd, site = ref.split("|")
+        path = re.search(r"/job/[^?#]+", link)
+        if not path:
+            raise ValueError("not a Workday job page (no /job/ in the link)")
+        path = path.group().rstrip("/").removesuffix("/apply")
+        job = site_job(name, "", "", "", link, "Workday",
+                       detail=f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}{path}")
+    else:
+        posting = lambda j: (j.get("detail") or j["url"]).rstrip("/").split("/")[-1]  # the feed's own posting id
+        job = next((j for j in site_jobs(key, name, profile, today)
+                    if re.search(rf"(?<!\w){re.escape(posting(j))}(?!\w)", link)), None)
+        if not job:
+            raise ValueError(f"no longer open on {name}'s career site")
+    if "detail" in job:
+        describe(job)
+        job["id"] = job_key(job["company"], job["title"], job["location"])
+    return job
 
 
 def career_site_jobs(profile, companies, today):
@@ -244,7 +275,7 @@ def career_site_jobs(profile, companies, today):
 
 # ---------- pipeline: gather, filter ----------
 def collect(profile, seen, companies, today=None):
-    """Return (fresh matching jobs, ids to mark seen without evaluation). Adds career sites found in apply links."""
+    """Return (fresh matching jobs, ids of rejected search results to mark seen). Adds career sites found in apply links."""
     today = today or dt.date.today()
     found = []
     if profile["use_serpapi"] and os.environ.get("SERPAPI_API_KEY"):
@@ -381,7 +412,7 @@ PORTALS = {"greenhouse": "https://job-boards.greenhouse.io/{0}", "lever": "https
 
 
 def sheet_rows(companies, jobs, today):
-    """Rows for the sheet: every career site, and every opening scored this run (shortlist score, plus AI fit if run)."""
+    """Rows for the sheet: every career site, and this run's openings (shortlist score, plus AI fit after prepare)."""
     company_rows = []
     for key, c in sorted(companies.items(), key=lambda kv: kv[1]["name"].lower()):
         ats, _, ref = key.partition(":")
@@ -398,12 +429,12 @@ def sheet_rows(companies, jobs, today):
 
 def sync_sheet(companies, jobs, today, required):
     """Push companies and openings to the Google Sheet.
-    required (no-AI run, the sheet is the delivery): a missing URL or any failure stops the run before state is saved,
-    so the openings are retried next run. Otherwise (AI run, email is the delivery): skipped or printed, never fatal."""
+    required (find, the sheet is the delivery): a missing URL or any failure stops the run before state is saved,
+    so the openings are retried next run. Otherwise (prepare, email is the delivery): skipped or printed, never fatal."""
     url = os.environ.get("SHEET_WEBHOOK_URL")
     if not url:
         if required:
-            sys.exit("SHEET_WEBHOOK_URL is not set: the no-AI run delivers openings to the Google Sheet (README, Google Sheet)")
+            sys.exit("SHEET_WEBHOOK_URL is not set: find delivers openings to the Google Sheet (README, Google Sheet)")
         return
     company_rows, openings = sheet_rows(companies, jobs, today)
     try:
@@ -449,7 +480,7 @@ def digest_html(jobs, attachments):
 <div style="border:1px solid #ddd;border-radius:8px;padding:12px;margin:10px 0">
  <b>{e(j['title'])}</b> at {e(j['company'])} &middot; {e(j['location'])} &middot; {e(j['posted'])}<br>
  <b>Shortlist {j['shortlist']['score']}/100</b> &middot; {e(shortlist.summary(j['shortlist']))}<br>
- {ai_lines(j, attachments[i]) if 'eval' in j else ''}
+ {ai_lines(j, attachments[i])}
  <a href="{e(j['url'])}">Apply via {e(j['via'] or 'link')}</a>{' &middot; <b>Workday</b>' if j['workday'] else ''}
 </div>""" for i, j in enumerate(jobs))
     return f"<html><body style='font-family:sans-serif'>{cards}</body></html>"
@@ -458,7 +489,7 @@ def digest_html(jobs, attachments):
 def send_digest(jobs, attachments):
     user = os.environ["GMAIL_USER"]
     msg = EmailMessage()
-    msg["Subject"] = f"Job radar: {len(jobs)} matches ({dt.date.today().isoformat()})"
+    msg["Subject"] = f"Job radar: {len(jobs)} tailored resume{'s' * (len(jobs) != 1)} ({dt.date.today().isoformat()})"
     msg["From"] = msg["To"] = user
     msg.set_content("HTML email: open in a mail client that shows HTML.")
     msg.add_alternative(digest_html(jobs, attachments), subtype="html")
@@ -469,76 +500,88 @@ def send_digest(jobs, attachments):
         s.send_message(msg)
 
 
-# ---------- pipeline ----------
-def run(dry_run=False, preview=False, no_ai=False):
+# ---------- steps ----------
+def find(dry_run=False):
+    """Fresh jobs -> Google Sheet. Saves each job to state/jobs.json, so prepare can work from its link alone.
+    In GitHub Actions, outputs links: the best new jobs (High and Medium, at most max_prepare), for prepare."""
     profile = load(ROOT / "profile.json", None)
     resume = load(ROOT / "resume" / "resume.json", None)
     today = dt.date.today()
     seen = prune_seen(load(STATE / "seen.json", {}), today)
     companies = load(STATE / "companies.json", {})
 
-    candidates, done = collect(profile, seen, companies, today)
-    if dry_run:
-        for j in candidates:
-            print(f"  {j['title']} | {j['company']} | {j['location']} | {j['posted']} | {j['via']} | {j['url']}")
-        return
-
+    jobs, done = collect(profile, seen, companies, today)
     years, have = shortlist.years_of_experience(resume, today), shortlist.resume_keywords(resume)
-    for job in candidates:
-        job["shortlist"] = shortlist.shortlist(job, have, years, today)
-    attachments = []
-    if no_ai:  # every opening goes to the sheet, all bands: it is the tracking list
-        jobs = sorted(candidates, key=lambda j: -j["shortlist"]["score"])
-        done |= {j["id"] for j in jobs}
-    else:
-        jobs = evaluate_all(candidates, done, resume, profile, years)
-        if jobs:
-            base_pdf = OUT / safe_name(resume["name"])
-            compile_pdf(to_latex(resume), base_pdf)
-            attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
-
-    if preview:
-        if jobs:
-            OUT.mkdir(exist_ok=True)
-            (OUT / "digest.html").write_text(digest_html(jobs, attachments), encoding="utf-8")
-        print(f"preview: {len(jobs)} openings" + (f", written to {OUT / 'digest.html'}" if jobs else "") +
-              "; nothing sent or saved")
+    scores = {j["id"]: shortlist.shortlist(j, have, years, today) for j in jobs}
+    jobs.sort(key=lambda j: -scores[j["id"]]["score"])
+    if dry_run:
+        for j in jobs:
+            print(f"  {scores[j['id']]['score']} | {j['title']} | {j['company']} | {j['location']} | {j['posted']} | {j['url']}")
         return
+
     # deliver first, state after: a failed delivery leaves these jobs unseen, so the next run retries them
-    if no_ai:
-        sync_sheet(companies, jobs, today, required=True)
-        print(f"done: {len(jobs)} openings in the sheet")
-    elif jobs:
-        send_digest(jobs, attachments)
-        print(f"done: emailed {len(jobs)} tailored resumes")
+    sync_sheet(companies, [j | {"shortlist": scores[j["id"]]} for j in jobs], today, required=True)
+    print(f"done: {len(jobs)} openings in the sheet")
     STATE.mkdir(exist_ok=True)
-    save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done})
+    save(STATE / "seen.json", seen | {jid: today.isoformat() for jid in done | set(scores)})
     save(STATE / "companies.json", companies)
-    if not no_ai:
-        sync_sheet(companies, candidates, today, required=False)
+    saved = load(STATE / "jobs.json", {})
+    keep = prune_seen({url: j["found"] for url, j in saved.items()}, today)
+    save(STATE / "jobs.json", {url: saved[url] for url in keep} | {j["url"]: j | {"found": today.isoformat()} for j in jobs})
+    if os.environ.get("GITHUB_OUTPUT"):
+        best = [j["url"] for j in jobs if scores[j["id"]]["band"] != "Low" and not re.search(r"\s", j["url"])]
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"links={' '.join(best[:profile['max_prepare']])}\n")
 
 
-def evaluate_all(candidates, done, resume, profile, years):
-    """Gemini-score up to max_evals jobs, best shortlist score first; scored ids join done.
-    Knocked-out jobs never reach Gemini. Returns the top_n jobs at or above min_score."""
-    jobs = []
-    for job in [j for j in candidates if j["shortlist"]["knockouts"]]:
-        done.add(job["id"])
-    ranked = sorted((j for j in candidates if not j["shortlist"]["knockouts"]), key=lambda j: -j["shortlist"]["score"])
-    for job in ranked[:profile["max_evals"]]:  # the rest stay unseen and get evaluated next run
+def prepare(links, preview=False):
+    """Job links -> one email with a tailored resume PDF and pitch per job. You asked for these jobs: no score cut-off.
+    Links that fail are listed and fail the run at the end; the others are still delivered."""
+    if not links:
+        sys.exit("prepare needs at least one job link")
+    missing = [k for k in ["GEMINI_API_KEY"] + ["GMAIL_USER", "GMAIL_APP_PASSWORD"] * (not preview) if not os.environ.get(k)]
+    if missing:
+        sys.exit(f"prepare needs {', '.join(missing)} (README, Setup)")
+    profile = load(ROOT / "profile.json", None)
+    resume = load(ROOT / "resume" / "resume.json", None)
+    today = dt.date.today()
+    companies, saved = load(STATE / "companies.json", {}), load(STATE / "jobs.json", {})
+    years, have = shortlist.years_of_experience(resume, today), shortlist.resume_keywords(resume)
+
+    jobs, failed, links = [], [], list(dict.fromkeys(links))
+    for i, link in enumerate(links):
         try:
+            job = job_from_link(link, saved, companies, profile, today)
+            job["shortlist"] = shortlist.shortlist(job, have, years, today)
             job["eval"] = evaluate(job, resume, profile, years)
-        except QuotaSpent as e:
-            print(f"evaluate: {e}; rest next run")
-            break
-        except (RuntimeError, json.JSONDecodeError, KeyError) as e:
-            print(f"evaluate: {job['id']}: {e}")
-            continue
-        done.add(job["id"])
-        if job["eval"]["score"] >= profile["min_score"]:
             jobs.append(job)
-    return sorted(jobs, key=lambda j: -j["eval"]["score"])[:profile["top_n"]]
+        except QuotaSpent as e:
+            failed += [f"{rest}: {e}" for rest in links[i:]]
+            break
+        except (urllib.error.URLError, TimeoutError, RuntimeError, ValueError, KeyError) as e:
+            failed.append(f"{link}: {e}")
+
+    if jobs:
+        OUT.mkdir(exist_ok=True)
+        base_pdf = OUT / safe_name(resume["name"])
+        compile_pdf(to_latex(resume), base_pdf)
+        attachments = [tailored_pdf(resume, j, base_pdf.with_suffix(".pdf"), i) for i, j in enumerate(jobs, 1)]
+        if preview:
+            (OUT / "digest.html").write_text(digest_html(jobs, attachments), encoding="utf-8")
+            print(f"preview: {len(jobs)} jobs, written to {OUT / 'digest.html'}; nothing sent")
+        else:
+            send_digest(jobs, attachments)
+            print(f"done: emailed {len(jobs)} tailored resumes")
+            sync_sheet(companies, jobs, today, required=False)
+    if failed:
+        sys.exit("not prepared:\n  " + "\n  ".join(failed))
 
 
 if __name__ == "__main__":
-    run(dry_run="--dry-run" in sys.argv[1:], preview="--preview" in sys.argv[1:], no_ai="--no-ai" in sys.argv[1:])
+    step, args = (sys.argv[1:2] or [""])[0], sys.argv[2:]
+    if step == "find":
+        find(dry_run="--dry-run" in args)
+    elif step == "prepare":
+        prepare(" ".join(a for a in args if a != "--preview").split(), preview="--preview" in args)
+    else:
+        sys.exit(__doc__)

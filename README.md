@@ -1,7 +1,8 @@
 # Job radar
 
 Three times a day, GitHub Actions collects fresh roles that match your resume, scores each one, and adds them to a
-Google Sheet with apply links: your list for tracking applications. Email is only for AI runs, which send tailored resumes.
+Google Sheet with apply links: your list for tracking applications. For the jobs you pick, a second workflow emails you
+a tailored resume and pitch per job.
 Jobs come from two sources:
 
 - **Company career sites (free, no key, no quota):** the public job feeds of companies on Greenhouse, Lever, Ashby,
@@ -18,13 +19,48 @@ Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian 
 first, with Status (To apply / Applied / Skipped), Outcome and Notes for you to fill in. The **Companies** tab lists
 every company with its career portal. Set the sheet up once (below).
 
-Every job gets a **shortlist score** (below). The free no-AI workflow writes every job to the sheet with that score;
-the AI workflow (run by hand) adds a Gemini fit score and emails you a tailored resume PDF per job.
+Every job gets a **shortlist score** (below), free and without AI. Gemini is used only to prepare an application.
 You click apply and submit yourself: no bot ever logs in to a job portal, so there is nothing to ban or re-authenticate.
 
-## How it works
+## Workflows
 
-Read top to bottom: each arrow is one step of a run, numbered in order. The `alt` box shows where the two workflows differ.
+Small workflows that each do one thing, and parents that chain them:
+
+```mermaid
+flowchart TD
+    cron([3x a day]) --> find
+    parent["Find and prepare<br/>find-and-prepare.yml"] -->|1| find["Find jobs<br/>find-jobs.yml"]
+    parent -->|2, best new links| prep["Prepare application<br/>prepare-application.yml"]
+    you([You, with links from the sheet]) --> prep
+    find --> sheet[(Google Sheet)]
+    prep --> mail[/Email: resume PDF + pitch per job/]
+```
+
+| Workflow | Starts | Does | Input / output | Secrets |
+|---|---|---|---|---|
+| **Find jobs** | 3x a day, by hand, or from another workflow | career sites, score, Google Sheet | out: `links`, the best new jobs | `SHEET_*` |
+| **Prepare application** | by hand, or from another workflow | Gemini fit and pitch, tailored one-page PDF, email | in: `links`, separated by spaces | `GEMINI_API_KEY`, `GMAIL_*` |
+| **Find and prepare** | by hand | Find jobs, then Prepare application for at most `max_prepare` (6) new High and Medium jobs | | all of the above |
+
+**Prepare application** takes any link from the sheet, and any Greenhouse, Lever, Ashby, SmartRecruiters or Workday job link
+you found elsewhere. It prepares every link you give it, whatever its score.
+
+**Add a workflow:** copy `find-and-prepare.yml` and chain the steps you need:
+
+```yaml
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    secrets: inherit
+  my-step:
+    needs: find
+    uses: ./.github/workflows/my-step.yml      # your file needs "on: workflow_call"
+    with:
+      links: ${{ needs.find.outputs.links }}
+    secrets: inherit
+```
+
+## How it works
 
 ```mermaid
 sequenceDiagram
@@ -33,73 +69,50 @@ sequenceDiagram
     participant GA as GitHub Actions<br/>radar.py
     participant Repo as Repo<br/>state/
     participant Sites as Career sites<br/>Greenhouse, Lever, Ashby,<br/>SmartRecruiters, Workday
-    participant Serp as SerpApi<br/>Google Jobs
+    participant Sheet as Google Sheet
     participant Gem as Gemini
     participant Mail as Gmail
-    participant Sheet as Google Sheet
 
-    Note over You,GA: no AI: runs by itself at 09:00, 14:00, 19:00 IST<br/>AI: runs only when you click Run workflow
-    You->>GA: Run workflow (optional for no AI)
-    GA->>Repo: read seen.json, companies.json, profile.json, resume.json
-    opt use_serpapi true (off for now)
-        GA->>Serp: 2 searches (search_terms in India)
-        Serp-->>GA: job listings, LinkedIn and Naukri dropped
-        GA->>GA: add career sites found in apply links to companies.json
-    end
-    loop each company in companies.json, 1 second apart
-        GA->>Sites: read public job feed (no key)
-        Sites-->>GA: all openings
-    end
-    Note over GA: keep a job only if: posted in the last 2 days (career sites: 7),<br/>title fits, located in India, title asks at most max_years,<br/>not listed in the last 45 days
-    GA->>Sites: fetch full description of kept jobs only
-
-    alt no-AI workflow (free)
-        GA->>GA: shortlist score each job
-        GA->>Sheet: every opening, best first (no email)
-    else AI workflow
-        loop best shortlist scores first, no knock-outs, at most max_evals (6)
-            GA->>Gem: resume + job description
-            Gem-->>GA: fit score, reasons, pitch, resume edits
+    rect rgba(130, 170, 255, 0.15)
+        Note over GA,Sheet: Find jobs: 09:00, 14:00, 19:00 IST or by hand
+        GA->>Repo: read seen, companies
+        loop each company, 1 second apart
+            GA->>Sites: read public job feed (no key)
+            Sites-->>GA: all openings
         end
-        GA->>GA: keep score 70 or more, top 10
-        GA->>GA: guard edits, build a one-page PDF per job
+        Note over GA: keep a job only if: posted in the last 7 days,<br/>title fits, located in India, title asks at most max_years,<br/>not listed in the last 45 days
+        GA->>Sites: full description of kept jobs only
+        GA->>GA: shortlist score each job
+        GA->>Sheet: every opening
+        GA->>Repo: commit seen, companies, jobs (only after the sheet got them)
     end
-
-        GA->>Mail: email with the tailored PDFs
+    rect rgba(130, 220, 160, 0.15)
+        Note over You,Mail: Prepare application: for links you paste, or from Find and prepare
+        You->>GA: job links
+        GA->>Repo: read the saved jobs
+        loop each link
+            GA->>Gem: resume + job description
+            Gem-->>GA: fit score, pitch, resume edits
+            GA->>GA: guard edits, build a one-page PDF
+        end
+        GA->>Mail: one email with all PDFs
         Mail-->>You: tailored resumes + apply links
-        GA->>Sheet: same openings with AI fit (if the sheet is set up)
     end
-
-    GA->>Repo: commit seen.json and companies.json (only after the sheet or email got the jobs)
-    You->>Sheet: open an apply link, apply, set Status and Outcome
+    You->>Sites: apply yourself
+    You->>Sheet: set Status and Outcome
 ```
 
-## Two workflows
+Details:
 
-| Workflow | When | Uses | You get |
-|---|---|---|---|
-| `job-radar (no AI)` (`radar-basic.yml`) | 3x a day + Run workflow | career sites, Google Sheet (+ SerpApi if on) | every opening in the sheet, with shortlist score; no email |
-| `job-radar (AI)` (`radar.yml`) | Run workflow only | career sites, Gemini, Gmail, LaTeX, sheet optional (+ SerpApi if on) | email: Gemini fit, pitch, tailored PDF per job |
-
-Both share `state/seen.json` and one concurrency group, so a job is listed once whichever mode finds it.
-Titles that ask for more than `max_years` ("10+ yrs") are dropped before scoring; years asked in the job text are a
-shortlist-score knock-out.
-
-## Flow (AI workflow)
-
-1. Collect: every career site in `state/companies.json`, plus 2 Google Jobs searches if `SERPAPI_API_KEY` is set
-   (`profile.json` > `search_terms`, `search_location`).
-2. Filter, no LLM: posted within 2 days, or `career_site_days` (7) for career sites, whose jobs are not reposted daily
-   (jobs with no date are kept and scored once); title include/exclude words; title asks for at most `max_years` years
-   ("10+ yrs", "6-9 Years"); location words (`career_site_locations` for career sites, which list jobs worldwide);
-   not seen in the last 45 days.
-3. Score and tailor: Gemini (`gemini-4-hydrogen`) returns a 0-100 fit score, reasons, missing keywords, a short pitch and resume edits.
-   At most `max_evals` jobs per run; the rest wait for the next run.
-4. Guard: `resume/render.py` keeps only safe edits. Bullets and summary may be reworded, but every number must stay the same.
-   Skills may be reordered, never added. All text is LaTeX-escaped and pdflatex runs without shell escape.
-5. Render: one-page PDF per job; if a tailored version breaks one page, the base resume is attached instead.
-6. Email: the top `top_n` jobs with score >= `min_score`, sent to your own Gmail.
-7. State: `state/seen.json` is committed back to the repo, only after the email is sent.
+- **Filter, no AI:** title include/exclude words; title asks for at most `max_years` years ("10+ yrs" is dropped);
+  location words (`career_site_locations`); posted within `career_site_days` (7); not listed in the last 45 days.
+  Jobs with no date are kept and listed once.
+- **Guard:** `resume/render.py` keeps only safe edits. Bullets and summary may be reworded, but every number must stay the
+  same. Skills may be reordered, never added. All text is LaTeX-escaped and pdflatex runs without shell escape.
+- **PDF:** one page per job; if a tailored version breaks one page, the base resume is attached instead.
+- **State:** `state/seen.json` (jobs already listed), `state/companies.json` (career sites), `state/jobs.json` (listed jobs with
+  their description, 45 days, so a link from the sheet can be prepared later).
+- **Failures:** Prepare application delivers the links that worked, then fails with the list of those that did not.
 
 ## Shortlist score
 
@@ -119,13 +132,13 @@ The keyword table and the required/preferred detection come from the `tailor-res
 (Go, Python, C++, C#, Node.js, ...) and never mentions Java.
 **Bands:** High 75+, Medium 55-74, Low below 55. All bands go to the sheet (the score cell is green, yellow or grey),
 so you can filter, and so Low rows still count when you tune the score.
-The AI workflow skips Gemini for knocked-out jobs and gives Gemini the same rubric, starting from the keyword check.
+Find and prepare passes on High and Medium jobs only. Gemini gets the same rubric, starting from the keyword check.
 
 The weights are a starting guess. To tune them: fill in `Status` and `Outcome` (shortlisted / rejected / no reply); both
 are already in the Openings tab. After 30-50 applications, compare shortlist rates per band; if Medium does as well as High,
 change the weights or cut-offs in `shortlist.py`.
 
-## Google Sheet (needed for the no-AI workflow)
+## Google Sheet (needed for Find jobs)
 
 `sheets/Code.gs` turns a Google Sheet into a small endpoint the radar posts to after each run. No Google Cloud project,
 no service account: the script runs as you, inside your sheet.
@@ -145,9 +158,9 @@ Headers and groups are rebuilt every run, so folded days open again. A job found
 After changing `sheets/Code.gs`, paste it into Apps Script again and deploy a new version (Deploy > Manage deployments >
 edit > Version: New version); the URL stays the same.
 Status (new rows start as "To apply"), Outcome and Notes are yours: dropdowns, never overwritten, kept with their row.
-Score is the shortlist score; "Why" holds its band, gaps and knock-outs (and the Gemini fit, after an AI run).
-If the sheet is not set up or unreachable, the no-AI run fails before saving state, so its jobs come back next run;
-GitHub emails you about the failed run. AI runs deliver by email and treat the sheet as optional.
+Score is the shortlist score; "Why" holds its band, gaps and knock-outs (and the Gemini fit, after Prepare application).
+If the sheet is not set up or unreachable, Find jobs fails before saving state, so its jobs come back next run;
+GitHub emails you about the failed run. Prepare application delivers by email and treats the sheet as optional.
 
 ## Setup (one time)
 
@@ -156,24 +169,24 @@ GitHub emails you about the failed run. AI runs deliver by email and treat the s
    - SerpApi (optional): sign up at serpapi.com. The free plan (250 searches/month) covers 3 runs x 2 searches x 30 days = 180.
      Skip it to use career sites only; you then lose job-board results and automatic discovery of new companies.
    - Gemini: create an API key in Google AI Studio. `gemini-4-hydrogen` has a free tier; `gemini-4-neon` needs billing (set `GEMINI_MODEL` to switch).
-   - Gmail (AI workflow only): turn on 2-Step Verification, then create an App Password (Google Account > Security > App passwords).
+   - Gmail (Prepare application only): turn on 2-Step Verification, then create an App Password (Google Account > Security > App passwords).
 3. Repo > Settings > Secrets and variables > Actions > New repository secret:
-   `SHEET_WEBHOOK_URL` + `SHEET_TOKEN` (Google Sheet, needed). For the AI workflow also `GEMINI_API_KEY`,
+   `SHEET_WEBHOOK_URL` + `SHEET_TOKEN` (Google Sheet, needed). For Prepare application also `GEMINI_API_KEY`,
    `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`. `SERPAPI_API_KEY` only with `use_serpapi`.
    Optional variable `GEMINI_MODEL` to switch models.
-4. Actions tab > job-radar (no AI) > Run workflow, to test once by hand. `GEMINI_API_KEY` is needed only for the AI workflow.
+4. Actions tab > Find jobs > Run workflow, to test once by hand.
 
 ## Run locally
 
-Keys go in `.env` (git-ignored, one `KEY=value` per line): `SHEET_WEBHOOK_URL`, `SHEET_TOKEN`, and for AI runs
+Keys go in `.env` (git-ignored, one `KEY=value` per line): `SHEET_WEBHOOK_URL`, `SHEET_TOKEN`, and for prepare
 `GEMINI_API_KEY`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`. Real environment variables override `.env`.
 
 ```
 python -m unittest -v
-python radar.py --dry-run      # no keys needed; prints fresh matching jobs, sends nothing, saves nothing
-python radar.py --preview      # full run, result written to out/digest.html, nothing sent or saved
-python radar.py --no-ai        # no Gemini, no PDFs, no email; writes to the sheet (SHEET_WEBHOOK_URL, SHEET_TOKEN)
-python radar.py                # full run; needs GEMINI_API_KEY, Gmail keys and pdflatex
+python radar.py find --dry-run            # no keys needed; prints fresh jobs with their score, sends and saves nothing
+python radar.py find                      # writes to the sheet (SHEET_WEBHOOK_URL, SHEET_TOKEN)
+python radar.py prepare --preview LINK    # GEMINI_API_KEY and pdflatex; email written to out/digest.html, not sent
+python radar.py prepare LINK LINK         # also needs the Gmail keys
 python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resume PDF
 ```
 
@@ -188,14 +201,14 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),
   `workday:<tenant>|<wdN>|<site>` (<tenant>.<wdN>.myworkdayjobs.com/<site>), as `{"name": "Acme", "fails": 0}`.
   A site that fails 3 runs in a row is dropped.
-- Schedule: `.github/workflows/radar-basic.yml` (cron is UTC; 30 3,8,13 = 09:00, 14:00, 19:00 IST).
-  Schedule only one workflow: two schedules would use 360 SerpApi searches a month, over the free 250.
+- Schedule: `.github/workflows/find-jobs.yml` (cron is UTC; 30 3,8,13 = 09:00, 14:00, 19:00 IST). GitHub can start
+  scheduled runs hours late or skip them.
 
 ## Costs and limits
 
-- GitHub Actions: a private repo gets 2,000 free minutes a month; one run takes a few minutes, mostly installing LaTeX.
+- GitHub Actions: a private repo gets 2,000 free minutes a month; Find jobs takes about 3 minutes (3 runs a day: about 270 a month).
 - SerpApi: free plan is a hard cap. If it runs out, the run fails and GitHub emails you; nothing is lost.
-- Gemini: the `gemini-4-hydrogen` free tier allows 20 calls a day. `max_evals` is 6, so 3 runs use 18. Unscored jobs wait for the next run.
+- Gemini: the `gemini-4-hydrogen` free tier allows 20 calls a day. One job is one call. Links over the limit are reported as not prepared.
 - Google Jobs dates are relative ("5 hours ago"), so "fresh" means up to 2 days old.
 - Career sites: no key and no quota. Each run makes about one request per company, 1 second apart (about 3 minutes
   for 89 sites), the same load as a person opening each careers page once. Only the public job feeds are read; nothing logs in.

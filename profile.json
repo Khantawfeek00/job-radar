@@ -82,9 +82,7 @@
     "remote",
     "anywhere"
   ],
-  "min_score": 70,
-  "top_n": 10,
-  "max_evals": 6,
+  "max_prepare": 6,
   "max_years": 5,
   "career_site_locations": [
     "india",

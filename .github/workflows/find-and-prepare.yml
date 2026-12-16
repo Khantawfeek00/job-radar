@@ -1,0 +1,22 @@
+name: Find and prepare
+
+# Parent workflow: runs "Find jobs", then "Prepare application" for the best new ones. By hand only: it uses Gemini.
+# To build another workflow, copy this file and chain the same steps with your own.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write                # a reused workflow can never have more rights than the one calling it
+
+jobs:
+  find:
+    uses: ./.github/workflows/find-jobs.yml
+    secrets: inherit
+
+  prepare:
+    needs: find
+    if: needs.find.outputs.links != ''
+    uses: ./.github/workflows/prepare-application.yml
+    with:
+      links: ${{ needs.find.outputs.links }}
+    secrets: inherit

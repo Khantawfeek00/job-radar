@@ -185,55 +185,90 @@ class RadarTest(unittest.TestCase):
         feed.assert_called_once_with("https://api.lever.co/v0/postings/acme?mode=json")
         self.assertEqual(companies, {"lever:acme": {"name": "Acme", "fails": 0}})
 
-    def test_state_not_saved_when_email_fails(self):
-        evaluation = {"score": 90, "reasons": ["fit"], "missing_keywords": [], "pitch": "p",
-                      "edits": {"summary": RESUME["summary"]}}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(radar, "STATE", Path(tmp)), mock.patch.object(radar, "OUT", Path(tmp)), \
-                mock.patch.object(radar, "search_jobs", return_value=[serp("Java Developer")]), \
-                mock.patch.object(radar, "evaluate", return_value=evaluation), \
-                mock.patch.object(radar, "compile_pdf", return_value=1), \
-                mock.patch.object(radar, "send_digest", side_effect=OSError("smtp down")):
-            with self.assertRaises(OSError):
-                radar.run()
-            self.assertFalse((Path(tmp) / "seen.json").exists())  # job is retried next run
+    EVAL = {"score": 90, "reasons": ["fit"], "missing_keywords": ["Go"], "pitch": "p <b>", "edits": {}}
+    LINK = "https://acme.example/jobs?gh_jid=1"  # a company's own domain: only state/jobs.json can resolve it
 
-    def test_preview_writes_file_sends_nothing(self):
-        evaluation = {"score": 90, "reasons": ["fit"], "missing_keywords": ["Go"], "pitch": "p <b>",
-                      "edits": {"summary": RESUME["summary"]}}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(radar, "STATE", Path(tmp)), mock.patch.object(radar, "OUT", Path(tmp)), \
-                mock.patch.object(radar, "search_jobs", return_value=[serp("Java Developer")]), \
-                mock.patch.object(radar, "evaluate", return_value=evaluation), \
-                mock.patch.object(radar, "compile_pdf", return_value=1), \
-                mock.patch.object(radar, "send_digest") as send:
-            radar.run(preview=True)
+    def _prepare(self, tmp, links, evaluate, **kw):
+        """Run prepare with one job saved by find. Returns (send_digest mock, error text or None)."""
+        job = radar.site_job("Acme", "Java Developer", "Pune", "2026-12-15", self.LINK, "Greenhouse", "Requirements\nJava")
+        (Path(tmp) / "jobs.json").write_text(json.dumps({self.LINK: job | {"found": "2026-12-15"}}))
+        keys = {"GEMINI_API_KEY": "k", "GMAIL_USER": "u", "GMAIL_APP_PASSWORD": "p"}
+        with mock.patch.dict(radar.os.environ, keys), mock.patch.object(radar, "STATE", Path(tmp)), \
+                mock.patch.object(radar, "OUT", Path(tmp)), mock.patch.object(radar, "evaluate", **evaluate), \
+                mock.patch.object(radar, "compile_pdf", return_value=1), mock.patch.object(radar, "send_digest") as send:
+            try:
+                radar.prepare(links, **kw)
+            except SystemExit as e:
+                return send, str(e)
+        return send, None
+
+    def test_prepare_works_for_a_job_already_in_the_sheet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "seen.json").write_text(json.dumps({"acme|java developer|pune": "2026-12-15"}))
+            send, error = self._prepare(tmp, [self.LINK, self.LINK], {"return_value": self.EVAL})
+        self.assertIsNone(error)
+        self.assertEqual([j["company"] for j in send.call_args.args[0]], ["Acme"])  # same link twice: prepared once
+
+    def test_prepare_delivers_good_links_and_reports_bad_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            send, error = self._prepare(tmp, ["https://www.linkedin.com/jobs/1", self.LINK], {"return_value": self.EVAL})
+            self.assertEqual(len(send.call_args.args[0]), 1)
+            self.assertIn("linkedin.com/jobs/1: not a job find has listed", error)
+            send, error = self._prepare(tmp, [self.LINK, "https://b"], {"side_effect": radar.QuotaSpent("daily quota")})
             send.assert_not_called()
-            self.assertFalse((Path(tmp) / "seen.json").exists())
+            self.assertEqual(error.count("daily quota"), 2)  # the rest are reported, not silently skipped
+
+    def test_prepare_names_missing_keys_before_any_work(self):
+        with mock.patch.dict(radar.os.environ, {"GEMINI_API_KEY": "", "GMAIL_USER": "", "GMAIL_APP_PASSWORD": ""}), \
+                mock.patch.object(radar, "job_from_link") as job, self.assertRaisesRegex(SystemExit, "GEMINI_API_KEY, GMAIL_USER"):
+            radar.prepare([self.LINK])
+        job.assert_not_called()
+
+    def test_prepare_preview_writes_file_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            send, _ = self._prepare(tmp, [self.LINK], {"return_value": self.EVAL}, preview=True)
+            send.assert_not_called()
             page = (Path(tmp) / "digest.html").read_text(encoding="utf-8")
             self.assertIn("Fit 90/100", page)
             self.assertIn("p &lt;b&gt;", page)  # job/LLM text is HTML-escaped
 
-    def _no_ai_run(self, tmp, results, sheet):
+    def test_job_from_link_reads_the_career_site(self):
+        today = dt.date(2026, 12, 16)
+        gh = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
+        feeds = {gh: {"jobs": [{"id": i, "title": f"SE {i}", "location": {"name": "Pune"}, "first_published": "2026-12-15",
+                                "absolute_url": f"https://acme.example/{i}"} for i in (12, 123)]},
+                 gh + "/12": {"content": "<p>twelve</p>"}, gh + "/123": {"content": "<p>Java</p>"},
+                 "https://wd.wd5.myworkdayjobs.com/wday/cxs/wd/Ext/job/Pune/SE_1": {"jobPostingInfo": {
+                     "title": "SE", "location": "Pune, India", "jobDescription": "Spring"}}}
+        with mock.patch.object(radar, "http_json", side_effect=lambda url, *a, **k: feeds[url]):
+            get = lambda link: radar.job_from_link(link, {}, {"greenhouse:acme": {"name": "Acme"}}, PROFILE, today)
+            job = get("https://job-boards.greenhouse.io/Acme/jobs/123?gh_src=x")
+            self.assertEqual((job["company"], job["title"], job["description"]), ("Acme", "SE 123", "Java"))  # not job 12
+            job = get("https://wd.wd5.myworkdayjobs.com/en-US/Ext/job/Pune/SE_1/apply")
+            self.assertEqual((job["id"], job["description"]), ("wd|se|pune, india", "Spring"))
+            with self.assertRaisesRegex(ValueError, "no longer open"):
+                get("https://job-boards.greenhouse.io/acme/jobs/999")
+
+    def _find(self, tmp, results, sheet):
         with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x", "SHEET_TOKEN": "t"}), \
                 mock.patch.object(radar, "STATE", Path(tmp)), \
                 mock.patch.object(radar, "search_jobs", return_value=results), \
                 mock.patch.object(radar, "evaluate") as ev, mock.patch.object(radar, "compile_pdf") as pdf, \
                 mock.patch.object(radar, "send_digest") as send, \
                 mock.patch.object(radar, "http_json", **sheet) as post:
-            radar.run(no_ai=True)
+            radar.find()
         ev.assert_not_called()
         pdf.assert_not_called()
-        send.assert_not_called()  # no-AI never emails: the sheet is the list
+        send.assert_not_called()  # find never emails: the sheet is the list
         return post
 
-    def test_no_ai_sends_every_opening_to_sheet_best_first(self):
+    def test_find_sends_every_opening_to_sheet_best_first(self):
         good, fair, out = (serp("Java Developer", company=c) for c in ("Good", "Fair", "Out"))
         good["description"] = "Requirements\n3+ years of experience in Java\nSpring Boot, Kafka, Redis\nDocker, Kubernetes"
         fair["description"] = "Requirements\n4+ years of experience in Java\nSpring Boot, Terraform\nAzure"
         out["description"] = "Requirements\n9+ years of experience in Java\nSpring Boot"            # knock-out
         with tempfile.TemporaryDirectory() as tmp:
-            post = self._no_ai_run(tmp, [fair, out, good], {"return_value": {"ok": True}})
+            post = self._find(tmp, [fair, out, good], {"return_value": {"ok": True}})
             openings = post.call_args.args[1]["openings"]
             self.assertEqual([o["company"] for o in openings], ["Good", "Fair", "Out"])  # all bands, for tracking
             self.assertTrue(openings[0]["why"].startswith("High"))
@@ -241,33 +276,34 @@ class RadarTest(unittest.TestCase):
             self.assertIn("knock-out", openings[2]["why"])
             self.assertEqual(len(json.loads((Path(tmp) / "seen.json").read_text())), 3)
 
-    def test_no_ai_sheet_failure_keeps_jobs_for_next_run(self):
+    def test_find_sheet_failure_keeps_jobs_for_next_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             for sheet in ({"side_effect": radar.urllib.error.URLError("down")},
                           {"return_value": {"ok": False, "error": "bad token"}}):
                 with self.assertRaises(RuntimeError):
-                    self._no_ai_run(tmp, [serp("Java Developer")], sheet)
+                    self._find(tmp, [serp("Java Developer")], sheet)
                 self.assertFalse((Path(tmp) / "seen.json").exists())
 
-    def test_no_ai_without_sheet_url_stops(self):
+    def test_find_without_sheet_url_stops(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(radar, "STATE", Path(tmp)), \
                 mock.patch.object(radar, "search_jobs", return_value=[serp("Java Developer")]):
             with self.assertRaises(SystemExit):
-                radar.run(no_ai=True)
+                radar.find()
             self.assertFalse((Path(tmp) / "seen.json").exists())
 
-    def test_ai_skips_knockouts(self):
-        ok, out = serp("Java Developer", company="Ok"), serp("Java Developer", company="Out")
-        ok["description"] = "Requirements\n3+ years of experience in Java, Spring Boot"
-        out["description"] = "Requirements\n9+ years of experience in Java"
-        evaluation = {"score": 80, "reasons": ["fit"], "missing_keywords": [], "pitch": "p", "edits": {}}
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(radar, "STATE", Path(tmp)), mock.patch.object(radar, "OUT", Path(tmp)), \
-                mock.patch.object(radar, "search_jobs", return_value=[out, ok]), \
-                mock.patch.object(radar, "evaluate", return_value=evaluation) as ev, \
-                mock.patch.object(radar, "compile_pdf", return_value=1), mock.patch.object(radar, "send_digest"):
-            radar.run()
-        self.assertEqual([c.args[0]["company"] for c in ev.call_args_list], ["Ok"])  # no Gemini call for the knock-out
+    def test_find_hands_best_links_to_the_next_step(self):
+        jobs = [serp("Java Developer", company=c, links=[("Site", f"https://x.example/{c}")]) for c in ("Good", "Out")]
+        jobs[0]["description"] = "Requirements\n3+ years of experience in Java, Spring Boot, Kafka"
+        jobs[1]["description"] = "Requirements\n9+ years of experience in Java"                     # knock-out
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "output"
+            (Path(tmp) / "jobs.json").write_text(json.dumps({"old": {"found": "2020-01-01"}}))
+            with mock.patch.dict(radar.os.environ, {"GITHUB_OUTPUT": str(out)}):
+                self._find(tmp, jobs, {"return_value": {"ok": True}})
+            self.assertEqual(out.read_text(), "links=https://x.example/Good\n")
+            saved = json.loads((Path(tmp) / "jobs.json").read_text())
+        self.assertEqual(sorted(saved), ["https://x.example/Good", "https://x.example/Out"])  # all new ones; old pruned
+        self.assertIn("3+ years", saved["https://x.example/Good"]["description"])
 
     def test_sheet_gets_companies_and_scored_openings(self):
         strong = serp("Java Developer", company="Strong")
@@ -280,7 +316,7 @@ class RadarTest(unittest.TestCase):
                 mock.patch.object(radar, "http_json", return_value={"ok": True}) as post:
             (Path(tmp) / "companies.json").write_text(json.dumps({"workday:hp|wd5|Ext": {"name": "HP", "fails": 1}}))
             with mock.patch.object(radar, "career_site_jobs", return_value=[]):
-                radar.run(no_ai=True)
+                radar.find()
         url, body = post.call_args.args
         self.assertEqual((url, body["token"]), ("https://script.google.com/x", "t"))
         self.assertEqual(body["companies"], [{"name": "HP", "platform": "Workday", "key": "workday:hp|wd5|Ext", "fails": 1,
@@ -290,10 +326,10 @@ class RadarTest(unittest.TestCase):
         self.assertGreaterEqual(o["score"], 75)
         self.assertTrue(o["why"].startswith("High | required skills 3/3"), o["why"])
 
-    def test_sheet_failure_is_not_fatal_for_ai_runs(self):
+    def test_sheet_failure_is_not_fatal_for_prepare(self):
         with mock.patch.dict(radar.os.environ, {"SHEET_WEBHOOK_URL": "https://script.google.com/x"}), \
                 mock.patch.object(radar, "http_json", side_effect=radar.urllib.error.URLError("down")):
-            radar.sync_sheet({}, [], dt.date(2026, 12, 15), required=False)  # AI run: prints, does not raise
+            radar.sync_sheet({}, [], dt.date(2026, 12, 15), required=False)  # prints, does not raise
 
     def test_gemini_timeout_is_retried_then_quota(self):
         with mock.patch.dict(radar.os.environ, {"GEMINI_API_KEY": "k"}), \

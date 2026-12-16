@@ -1,0 +1,51 @@
+name: Prepare application
+
+# Reusable step: job links -> Gemini fit and pitch + tailored resume PDF per job -> one email. You apply yourself.
+# Run it by hand with links from the sheet (or any supported career site), or from another workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      links:
+        description: Apply links, separated by spaces
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      links:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }} # newest state/: jobs that "Find jobs" saved a moment ago in the same run
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install LaTeX
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends texlive-latex-extra texlive-fonts-recommended lmodern
+
+      - name: Test
+        run: python -m unittest -v
+
+      - name: Prepare applications
+        env:
+          JOB_LINKS: ${{ inputs.links }}                        # through env, never pasted into the script below
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}   # optional: adds the AI fit to the job's row
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: python radar.py prepare "$JOB_LINKS"
