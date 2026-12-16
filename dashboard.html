@@ -36,13 +36,13 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .bad { color: var(--bad); } .warn { color: var(--warn); }
 
 header { position: sticky; top: 0; z-index: 1; background: var(--bar); border-bottom: 1px solid var(--line); }
-.bar { max-width: 56rem; margin: auto; padding: .75rem 1.5rem 0; display: grid; grid-template-columns: 1fr auto; gap: .5rem 1rem; align-items: center; }
+.bar { max-width: 66rem; margin: auto; padding: .75rem 1.5rem 0; display: grid; grid-template-columns: 1fr auto; gap: .5rem 1rem; align-items: center; }
 #status { min-height: 1.5rem; font-size: .9375rem; white-space: pre-line; overflow-wrap: anywhere; }
-nav { grid-column: 1 / -1; display: flex; gap: 1.5rem; }
+nav { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
 nav a { color: var(--soft); text-decoration: none; padding: .5rem 0; border-bottom: 2px solid transparent; }
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
-main { max-width: 56rem; margin: auto; padding: 2rem 1.5rem 6rem; }
+main { max-width: 66rem; margin: auto; padding: 2rem 1.5rem 6rem; }
 main > section { display: grid; gap: 3rem; }
 .group { display: grid; gap: 1rem; }
 .group > h2 + .soft { margin-top: -.75rem; }
@@ -59,6 +59,7 @@ button.plain:enabled:hover { color: var(--bad); background: var(--bar); }
 .rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .rows > li { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: center; padding: .75rem 0; border-bottom: 1px solid var(--line); }
 .rows textarea { grid-column: 1 / -1; }
+.buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 label.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; cursor: pointer; }
 .switch { appearance: none; width: 2.75rem; height: 1.5rem; margin: 0; border-radius: 1rem; border: 1px solid var(--edge); background: var(--bar); cursor: pointer; display: grid; align-items: center; padding: 0 .1875rem; transition: background-color .15s; }
 .switch::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; background: var(--edge); transition: translate .15s cubic-bezier(.2, .8, .2, 1), background-color .15s; }
@@ -67,7 +68,7 @@ label.line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
 
 label.field { display: grid; gap: .25rem; font-weight: 600; min-width: 0; }
 label.field .soft { font-weight: 400; font-size: .9375rem; }
-input:not(.switch), textarea { font: inherit; font-weight: 400; width: 100%; padding: .4375rem .625rem; color: inherit; background: var(--bg); border: 1px solid var(--edge); border-radius: .375rem; }
+input:not(.switch), textarea, select { font: inherit; font-weight: 400; width: 100%; padding: .4375rem .625rem; color: inherit; background: var(--bg); border: 1px solid var(--edge); border-radius: .375rem; }
 textarea { resize: vertical; field-sizing: content; min-height: 4rem; }
 ::placeholder { color: var(--soft); opacity: 1; }
 input[type=number] { width: 5rem; font-variant-numeric: tabular-nums; }
@@ -85,7 +86,22 @@ input[type=number] { width: 5rem; font-variant-numeric: tabular-nums; }
 .entry { display: grid; gap: 1rem; padding: 1.25rem 0; border-top: 1px solid var(--line); }
 .bullet { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: start; }
 .left { justify-self: start; }
+
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .75rem; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; vertical-align: top; padding: .75rem 1rem .75rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+th { padding-block: .25rem; }
+th button { border: 0; padding: .25rem .5rem; margin-left: -.5rem; background: none; color: var(--soft); }
+th[aria-sort] button { color: var(--ink); }
+th[aria-sort=ascending] button::after { content: " ↑"; } th[aria-sort=descending] button::after { content: " ↓"; }
+td:first-child, .time, .via { white-space: nowrap; }
+td .soft { font-size: .9375rem; }
 .time { font-variant-numeric: tabular-nums; }
+@media (max-width: 48rem) {
+  table, tbody, tr, td { display: block; } thead tr { display: flex; flex-wrap: wrap; } thead { display: block; }
+  tr { padding: .75rem 0; border-bottom: 1px solid var(--line); } th, td { border: 0; padding: 0 1rem 0 0; }
+  td[data-label]::before { content: attr(data-label) " "; color: var(--soft); }
+}
 @media (max-width: 34rem) { .bar, main { padding-inline: 1rem; } .bullet { grid-template-columns: 1fr; } .bullet button { justify-self: start; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -95,9 +111,10 @@ input[type=number] { width: 5rem; font-variant-numeric: tabular-nums; }
   <h1>Job radar</h1>
   <button class="main" id="save" disabled>Save</button>
   <p id="status" role="status" style="grid-column: 1 / -1">Loading your settings…</p>
-  <nav aria-label="Pages"><a href="#workflows">Workflows</a><a href="#search">Job search</a><a href="#resume">Resume</a></nav>
+  <nav aria-label="Pages"><a href="#jobs">Jobs</a><a href="#workflows">Workflows</a><a href="#search">Job search</a><a href="#resume">Resume</a></nav>
 </div></header>
 <main>
+  <section id="page-jobs" hidden></section>
   <section id="page-workflows" hidden></section>
   <section id="page-search" hidden></section>
   <section id="page-resume" hidden></section>
@@ -134,7 +151,7 @@ function changed() {
 }
 function use(state) {
   s = state; saved = edited(); unsent = state.unsent
-  drawWorkflows(); drawSearch(); drawResume(); changed()
+  drawJobs(); drawWorkflows(); drawSearch(); drawResume(); changed()
 }
 $("save").onclick = async () => {
   busy = true; changed(); say("Saving and sending to GitHub…")
@@ -142,6 +159,7 @@ $("save").onclick = async () => {
   try {
     const r = await call("/api/save", { toggles: s.toggles, profile: s.profile, resume: s.resume, version: s.version })
     busy = false
+    loadJobs("/api/jobs")  // the scores follow the resume
     if (edited() === sentNow) use(r.state)
     else { s.version = r.state.version; saved = sentNow; unsent = r.state.unsent; changed(); return }  // typed while saving: keep it
     if (r.not_sent) say("Saved on this computer, but not sent to GitHub. " + r.not_sent, "bad")
@@ -203,17 +221,20 @@ function drawWorkflows() {
   })
   $("page-workflows").replaceChildren(
     group("Where to look for jobs", "Sources that are on run by themselves at 9 AM, 2 PM and 7 PM India time.", el("ul", { className: "rows" }, rows)),
-    group("Run now on GitHub", "These use the settings you last sent to GitHub.", el("ul", { className: "rows" },
-      runRow("find-jobs.yml", "Find jobs", "Adds new matching jobs to your Google Sheet. Takes about 8 minutes."),
-      runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
-      runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones."))),
-    group("Last runs", null, el("div", { id: "runs" })))
-  drawGithub()
+    group("Run now", "On GitHub, new jobs go to your Google Sheet and your computer can be off. Here, Find jobs only fills the Jobs page: nothing is sent.",
+      el("ul", { className: "rows" },
+        runRow("find-jobs.yml", "Find jobs", "Looks for new matching jobs. Takes about 8 minutes."),
+        runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
+        runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones. GitHub only.")),
+      el("div", { id: "here", className: "group", role: "status", style: "gap: .5rem", hidden: true })),
+    group("Last runs on GitHub", null, el("div", { id: "runs" })))
+  drawGithub(); drawHere()
 }
 drawWorkflows.keys = () => document.querySelectorAll("[data-key]").forEach((e) =>
   e.textContent = gh && !gh.serpapi && s.toggles[e.dataset.key] ? ". Will fail: GitHub has no SERPAPI_API_KEY secret" : "")
 function runRow(file, name, what, links) {
-  const note = el("span", { className: "soft" }, what), go = el("button", { type: "button", "data-run": file, "aria-label": `Run ${name}` }, "Run")
+  const note = el("span", { className: "soft" }, what), go = el("button", { type: "button", "data-run": file, "aria-label": `Run ${name} on GitHub` }, "Run on GitHub")
+  const missing = s.missing_here[file], local = missing && el("button", { type: "button", "data-here": file, "aria-label": `Run ${name} here` }, "Run here")
   const text = links && el("textarea", { placeholder: "Paste job links from your sheet, one per line", "aria-label": "Job links" })
   const result = el("p", { role: "status", style: "grid-column: 1 / -1", hidden: true })
   const tell = (t, kind) => { result.hidden = false; result.textContent = t; result.className = kind }
@@ -224,7 +245,13 @@ function runRow(file, name, what, links) {
     catch (e) { tell(e.message, "bad") }
     go.disabled = false
   }
-  return el("li", {}, el("div", {}, el("b", {}, name), el("br"), note, el("span", { className: "bad", "data-missing": file })), go, text, result)
+  if (local) local.onclick = async () => {
+    if (dirty()) return tell("Save your changes first, or this run will use the old settings.", "bad")
+    result.hidden = true
+    try { here = await call("/api/here", { workflow: file, links: text ? text.value : "" }); drawHere() } catch (e) { tell(e.message, "bad") }
+  }
+  return el("li", {}, el("div", {}, el("b", {}, name), el("br"), note, el("span", { className: "bad", "data-missing": file }),
+    missing?.length ? el("span", { className: "bad" }, ` To run here, add ${missing.join(", ")} to the .env file.`) : null), el("div", { className: "buttons" }, go, local), text, result)
 }
 function drawGithub() {
   const box = $("runs")
@@ -233,7 +260,7 @@ function drawGithub() {
   if (gh.error) return box.replaceChildren(el("p", { className: "bad" }, gh.error), el("button", { type: "button", onclick: loadGithub }, "Try again"))
   for (const e of document.querySelectorAll("[data-missing]")) {
     const missing = gh.missing[e.dataset.missing]
-    e.textContent = missing.length ? ` Cannot run yet. Add these secrets on GitHub: ${missing.join(", ")}.` : ""
+    e.textContent = missing.length ? ` To run on GitHub, add these secrets there: ${missing.join(", ")}.` : ""
     document.querySelector(`[data-run="${e.dataset.missing}"]`).disabled = missing.length > 0
   }
   const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
@@ -247,6 +274,103 @@ function drawGithub() {
 async function loadGithub() {
   try { gh = await call("/api/github") } catch (e) { gh = { error: e.message, missing: {}, serpapi: true } }
   drawGithub()
+}
+
+let here = {}, timer
+function drawHere() {
+  const box = $("here"), name = here.workflow === "find-jobs.yml" ? "Find jobs" : "Prepare application"
+  for (const b of document.querySelectorAll("[data-here]")) b.disabled = here.running || s.missing_here[b.dataset.here].length > 0
+  box.hidden = !here.workflow
+  if (here.running) box.replaceChildren(el("p", {}, `${name} is running on this computer: ${here.minutes} min so far. Keep the dashboard open.`),
+    el("p", { className: "soft" }, here.log), el("button", { type: "button", className: "left", onclick: stopHere }, "Stop"))
+  else if (here.worked) box.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs")), el("p", { className: "soft" }, here.log))
+  else if (here.workflow) box.replaceChildren(el("p", { className: "bad" }, `${name} had a problem on this computer. The full log is in out/run.log.`), el("p", { className: "soft", style: "white-space: pre-line" }, here.log))
+  clearTimeout(timer)
+  if (here.running) timer = setTimeout(loadHere, 3000)
+}
+async function loadHere() {
+  const before = here.running
+  try { here = await call("/api/here") } catch (e) { return say(e.message, "bad") }
+  drawHere()
+  if (before && !here.running) loadJobs("/api/jobs")
+}
+async function stopHere() {
+  try { await call("/api/stop", {}) } catch (e) { return say(e.message, "bad") }
+  loadHere()
+}
+
+// ---------- jobs ----------
+let jobs, jobsError = "", sort = { key: "score", down: true }
+const ANY = { text: "", band: "", place: "", company: "", via: "", days: "" }
+let want = { ...ANY }
+const BANDS = { High: ["High"], "High or medium": ["High", "Medium"], Low: ["Low"], "No score": ["No score"] }
+const COLUMNS = [["score", "Match", true], ["title", "Job"], ["company", "Company"], ["location", "Location"], ["posted", "Posted", true], ["found", "Found", true]]
+// one filter entry per city, although sites write both names
+const city = (name) => name === "bangalore" ? "bengaluru" : name
+function places(job) {
+  const at = job.location.toLowerCase(), out = new Set(s.profile.career_site_locations.filter((c) => at.includes(c)).map(city))
+  if (/remote/.test(at)) out.add("remote")
+  return out.size ? [...out] : ["other"]
+}
+const upper = (t) => t[0].toUpperCase() + t.slice(1)
+function shown() {
+  const words = want.text.toLowerCase().split(/\s+/).filter(Boolean), since = new Date(Date.now() - want.days * 864e5).toLocaleDateString("sv")  // sv: 2026-12-31
+  const list = jobs.filter((j) => words.every((w) => `${j.title} ${j.company} ${j.location} ${j.why}`.toLowerCase().includes(w)) && (!want.band || BANDS[want.band].includes(j.band)) &&
+    (!want.place || places(j).includes(want.place)) && (!want.company || j.company === want.company) && (!want.via || j.via === want.via) && (!want.days || j.posted >= since))
+  const { key, down } = sort
+  return list.sort((a, b) => {
+    const x = a[key], y = b[key]
+    if (x == null || y == null) return (x == null) - (y == null)  // unknown always last
+    return (typeof x === "number" ? x - y : x.localeCompare(y)) * (down ? -1 : 1) || (b.score ?? -1) - (a.score ?? -1)
+  })
+}
+function drawJobs() {
+  const page = $("page-jobs"), again = el("button", { type: "button" }, "Get newest from GitHub"), note = el("p", { className: "bad", role: "status" }, jobsError)
+  again.onclick = async () => { again.disabled = true; again.textContent = "Getting jobs…"; await loadJobs("/api/newest", {}) }
+  const top = group("Jobs found", "Everything your runs found in the last 45 days, scored against your resume.", el("div", { className: "buttons" }, again), note)
+  if (!jobs) return page.replaceChildren(top, jobsError ? "" : el("p", { className: "soft" }, "Loading jobs…"))
+  if (!jobs.length) return page.replaceChildren(top, el("p", { className: "soft" }, "No jobs yet. ", el("a", { href: "#workflows" }, "Run Find jobs"), " to fill this page."))
+  const rows = el("tbody"), count = el("p", { className: "soft", role: "status" }), clear = el("button", { type: "button", onclick: () => { want = { ...ANY }; drawJobs() } }, "Clear filters")
+  const uniq = (list) => [...new Set(list)].sort((a, b) => a.localeCompare(b))
+  const pick = (label, key, options) => {
+    if (want[key] && !options.some(([v]) => v === want[key])) want[key] = ""  // gone from the newest list
+    const box = el("select", {}, el("option", { value: "" }, "Any"), options.map(([v, t]) => el("option", { value: v }, t)))
+    box.value = want[key]
+    box.onchange = () => { want[key] = box.value; fill() }
+    return el("label", { className: "field" }, label, box)
+  }
+  const same = (list) => list.map((v) => [v, v])
+  const search = el("input", { type: "search", value: want.text, placeholder: "Title or skill" })
+  search.oninput = () => { want.text = search.value; fill() }
+  const heads = COLUMNS.map(([key, label, down]) => {
+    const th = el("th", { scope: "col" }, el("button", { type: "button", onclick: () => { sort = { key, down: sort.key === key ? !sort.down : !!down }; fill() } }, label))
+    th.dataset.key = key
+    return th
+  })
+  const day = (d) => d ? new Date(d + "T00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "Not known"
+  function fill() {
+    for (const th of heads) th.dataset.key === sort.key ? th.setAttribute("aria-sort", sort.down ? "descending" : "ascending") : th.removeAttribute("aria-sort")
+    const list = shown()
+    count.textContent = list.length ? `${list.length} of ${jobs.length} jobs` : "No job fits these filters."
+    clear.hidden = Object.values(want).every((v) => !v)
+    rows.replaceChildren(...list.map((j) => el("tr", {},
+      el("td", {}, el("b", {}, j.score ?? "–"), " ", el("span", { className: "soft" }, j.band)),
+      el("td", {}, j.url ? el("a", { href: j.url, target: "_blank", rel: "noopener noreferrer" }, j.title) : j.title, j.why && el("div", { className: "soft" }, upper(j.why))),
+      el("td", {}, j.company, el("div", { className: "soft via" }, j.via)), el("td", {}, upper(j.location || "not known")),
+      el("td", { className: "time", "data-label": "Posted" }, day(j.posted)),
+      el("td", { className: "time", "data-label": "Found" }, day(j.found), !j.in_sheet && el("div", { className: "soft" }, "Not in sheet yet")))))
+  }
+  page.replaceChildren(top, el("div", { className: "group" },
+    el("div", { className: "filters" }, el("label", { className: "field" }, "Search", search), pick("Match", "band", same(Object.keys(BANDS))),
+      pick("Location", "place", uniq(jobs.flatMap(places)).map((p) => [p, p === "other" ? "Other places" : upper(p)])), pick("Company", "company", same(uniq(jobs.map((j) => j.company)))),
+      pick("Source", "via", same(uniq(jobs.map((j) => j.via)))), pick("Posted", "days", [["3", "Last 3 days"], ["7", "Last 7 days"], ["14", "Last 14 days"]])),
+    el("div", { className: "number" }, count, clear), el("table", {}, el("thead", {}, el("tr", {}, heads)), rows)))
+  fill()
+}
+async function loadJobs(path, body) {
+  try { jobs = await call(path, body); jobsError = "" } catch (e) { jobsError = e.message }
+  if (path === "/api/newest" && !jobsError && !dirty()) use(await call("/api/state"))  // the settings may be newer too
+  else drawJobs()
 }
 
 // ---------- job search ----------
@@ -319,13 +443,13 @@ function link(c) {  // no link: no "url" at all, as in the file
 
 // ---------- pages ----------
 function page() {
-  const id = ["workflows", "search", "resume"].find((p) => "#" + p === location.hash) || "workflows"
+  const id = ["jobs", "workflows", "search", "resume"].find((p) => "#" + p === location.hash) || "jobs"
   for (const sec of document.querySelectorAll("main > section")) sec.hidden = sec.id !== "page-" + id
   for (const a of document.querySelectorAll("nav a")) a.hash === "#" + id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")
   scrollTo(0, 0)
 }
 addEventListener("hashchange", page)
-call("/api/state").then((state) => { use(state); page(); loadGithub() }, (e) => say(e.message, "bad"))
+call("/api/state").then((state) => { use(state); page(); loadJobs("/api/jobs"); loadHere(); loadGithub() }, (e) => say(e.message, "bad"))
 </script>
 </body>
 </html>

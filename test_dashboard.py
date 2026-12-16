@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import datetime as dt
 from pathlib import Path
 from unittest import mock
 
@@ -99,6 +100,46 @@ class DashboardTest(unittest.TestCase):
                 with self.assertRaises(dashboard.Refused):
                     dashboard.start(workflow, links)
             run.assert_called_once()
+
+    def test_jobs_come_from_both_lists_once(self):
+        today = dt.date.today()
+        day = lambda n: (today - dt.timedelta(days=n)).isoformat()
+        job = lambda title, url, posted, **extra: common.new_job("Acme", title, "Pune, , India", posted, url, "Lever", "Java, Spring Boot",
+                                                                 **extra) | {"found": day(3)}
+        github = [job("Java A", "https://a.example/1", day(5)), job("Java B", "https://a.example/2", "2 days ago", unscored="only the first lines")]
+        local = [job("Java A", "https://other.example/1", day(5)), job("Java C", "javascript:alert(1)", "")]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
+                mock.patch.object(common, "OUT", Path(tmp) / "out"), mock.patch.dict(dashboard.FILES, resume=DATA / "resume.json"):
+            self.assertEqual(dashboard.jobs(), [])
+            (Path(tmp) / "out").mkdir()
+            for path, jobs in ((Path(tmp) / "jobs.json", github), (Path(tmp) / "out" / "jobs.json", local)):
+                path.write_text(json.dumps({j["url"]: j for j in jobs}))
+            a, b, c = dashboard.jobs()
+        self.assertEqual((a["title"], a["in_sheet"], a["posted"], a["location"]), ("Java A", True, day(5), "Pune, India"))
+        self.assertEqual((b["score"], b["band"], b["posted"]), (None, "No score", day(5)))  # 2 days before it was found
+        self.assertEqual((c["title"], c["in_sheet"], c["posted"], c["url"]), ("Java C", False, None, ""))
+
+    def test_run_here(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "OUT", Path(tmp)), mock.patch.dict(dashboard.RUN, clear=True), \
+                mock.patch.object(dashboard.subprocess, "Popen") as popen:
+            for workflow, links in (("find-and-prepare.yml", ""), ("prepare-application.yml", "--preview")):
+                with self.assertRaises(dashboard.Refused):
+                    dashboard.start_here(workflow, links)
+            popen.assert_not_called()
+            self.assertEqual(dashboard.here(), {})
+            popen.return_value.poll.return_value = None
+            dashboard.start_here("find-jobs.yml", "")
+            self.assertEqual(popen.call_args.args[0][2:], ["radar.py", "find", "--dry-run"])  # never the sheet
+            with self.assertRaisesRegex(dashboard.Refused, "already"):
+                dashboard.start_here("find-jobs.yml", "")
+            (Path(tmp) / "run.log").write_text("lever: 3 listings\nsources that failed:\n  ashby: gone")
+            self.assertEqual((dashboard.here()["running"], dashboard.here()["log"]), (True, "  ashby: gone"))
+            popen.return_value.poll.return_value = 1
+            self.assertEqual((dashboard.here()["worked"], "that failed" in dashboard.here()["log"]), (False, True))
+            popen.return_value.poll.return_value = None
+            dashboard.stop_here()
+            popen.return_value.terminate.assert_called_once()
+            self.assertEqual(dashboard.here(), {})
 
     def test_other_websites_cannot_use_it(self):
         server = dashboard.Server(("127.0.0.1", 0), dashboard.Handler)

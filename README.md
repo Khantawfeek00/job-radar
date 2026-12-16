@@ -221,7 +221,7 @@ Keys go in `.env` (git-ignored, one `KEY=value` per line): `SHEET_WEBHOOK_URL`, 
 
 ```
 python -m unittest -v
-python radar.py find --dry-run            # no keys needed; prints fresh jobs with their score, sends and saves nothing
+python radar.py find --dry-run            # no keys needed; prints fresh jobs with their score, sends nothing (keeps them in out/jobs.json)
 python radar.py find --dry-run lever      # the same, from one source
 python radar.py find                      # writes to the sheet (SHEET_WEBHOOK_URL, SHEET_TOKEN)
 python radar.py prepare --preview LINK    # GEMINI_API_KEY and pdflatex; email written to out/digest.html, not sent
@@ -235,9 +235,18 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 python dashboard.py
 ```
 
-Opens http://localhost:8790, on this computer only: switch sources on or off, change roles, cities, days and your resume,
-preview the PDF, start the workflows and see their last runs. **Save** writes the files below and pushes them to `main`,
-because the scheduled runs read them from GitHub. Starting workflows needs the GitHub CLI (`gh auth login`).
+Opens http://localhost:8790, on this computer only:
+
+- **Jobs:** every job found in the last 45 days. Search, filter (match, location, company, source, date) and sort by any column.
+  "Get newest from GitHub" fetches what the scheduled runs found since.
+- **Workflows:** switch sources on or off, run on GitHub or on this computer, see the last runs.
+- **Job search** and **Resume:** roles, cities, days, every part of the resume, PDF preview.
+
+**Run here** needs no keys for Find jobs: it is `python radar.py find --dry-run`. The jobs show on the Jobs page ("Not in sheet
+yet"), nothing is sent, and the next run on GitHub still adds them to the sheet. Prepare application needs its keys in `.env`.
+
+**Save** writes the files below and pushes them to `main`,
+because the scheduled runs read them from GitHub. Running on GitHub needs the GitHub CLI (`gh auth login`).
 
 ## Change what it looks for
 
