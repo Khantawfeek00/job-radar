@@ -38,7 +38,8 @@ use one search per entry in `search_terms`. Nothing opens LinkedIn itself: it bl
 - `google_jobs`, `linkedin_jobs` and `linkedin_posts` use 2 searches each per run: about 180 a month each when on.
   `greenhouse_search` uses 1: about 90 a month. The free plan's 250 cover `greenhouse_search` or one of the others, not both.
 
-Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities).
+Career-site jobs count only in Bengaluru, Pune, Hyderabad and Nagpur (`career_site_locations`), remote in India, or when the
+place is just "India"; posted in the last 14 days.
 
 **Where the job links are:** the Google Sheet's **Openings** tab, "Apply link" column, one row per job, newest day
 first, with Status (To apply / Applied / Skipped), Outcome and Notes for you to fill in. The **Companies** tab lists
@@ -119,7 +120,7 @@ sequenceDiagram
             GA->>Sites: read public job feed (no key)
             Sites-->>GA: all openings
         end
-        Note over GA: keep a job only if: posted in the last 7 days,<br/>title fits, located in India, title asks at most max_years,<br/>not listed in the last 45 days
+        Note over GA: keep a job only if: posted in the last 14 days,<br/>title fits, in one of your 4 cities or remote in India, title asks at most max_years,<br/>not listed in the last 45 days
         GA->>Sites: full description of kept jobs only
         GA->>GA: shortlist score each job
         GA->>Sheet: every opening
@@ -144,7 +145,7 @@ sequenceDiagram
 Details:
 
 - **Filter, no AI:** title include/exclude words; title asks for at most `max_years` years ("10+ yrs" is dropped);
-  location words (`career_site_locations`); posted within `career_site_days` (7); not listed in the last 45 days.
+  location words (`career_site_locations`); posted within `career_site_days` (14); not listed in the last 45 days.
   Jobs with no date are kept and listed once.
 - **Guard:** `resume/render.py` keeps only safe edits. Bullets and summary may be reworded, but every number must stay the
   same. Skills may be reordered, never added. All text is LaTeX-escaped and pdflatex runs without shell escape.

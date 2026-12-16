@@ -9,8 +9,8 @@ from sources._serpapi import google
 
 # One role and one place per search: with (site:a OR site:b), a list of cities or "past week", Google returned nothing.
 ROLES = ["software engineer", "backend engineer", "java engineer"]
-PLACES = ["India", "Bengaluru", "Bangalore", "Hyderabad", "Pune", "Mumbai", "Gurugram", "Gurgaon", "Noida", "Chennai"]
-COMPANY = re.compile(r"^Job Application for .+ at (.+?)(?<!\.\.)$")  # no match if Google cut the title off with "..."
+PLACES = ["India", "remote India", "Bengaluru", "Bangalore", "Pune", "Hyderabad", "Nagpur"]
+COMPANY = re.compile(r"^Job Application for .+ at (.+?)(?<!\.\.)(?<!…)$")  # no match if Google cut the title off with "..."
 
 
 def search(profile):

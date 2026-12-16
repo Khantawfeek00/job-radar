@@ -159,10 +159,11 @@ class RadarTest(unittest.TestCase):
 
     def test_india_places(self):
         places = PROFILE["career_site_locations"]
-        for loc in ("Hyderabad", "Pune, Maharashtra", "Bangalore, IND", "Gurugram, Haryana", "Remote - India"):
-            self.assertTrue(radar.has_any(loc, places), loc)
-        for loc in ("Indianapolis, IN", "Remote - US", "Singapore"):
-            self.assertFalse(radar.has_any(loc, places), loc)
+        for loc in ("Hyderabad", "Pune, Maharashtra", "Bangalore, IND", "Bengaluru, India", "Nagpur",
+                    "India", "Remote - India", "India (Remote)"):
+            self.assertTrue(radar.place_ok(loc, places), loc)
+        for loc in ("Indianapolis, IN", "Remote - US", "Gurugram, Haryana", "Chennai, India", "Remote", ""):
+            self.assertFalse(radar.place_ok(loc, places), loc)
 
     def test_collect_filters_and_dedupes(self):
         results = [serp("Java Backend Developer"),
@@ -181,6 +182,7 @@ class RadarTest(unittest.TestCase):
     def test_company_key_from_apply_links(self):
         self.assertEqual(sources.company_key("https://job-boards.greenhouse.io/stripe/jobs/123"), "greenhouse:stripe")
         self.assertEqual(sources.company_key("https://boards.greenhouse.io/embed/job_app?for=okta&token=1"), "greenhouse:okta")
+        self.assertEqual(sources.company_key("https://boards.greenhouse.io/embed/job_board?for=okta"), "greenhouse:okta")
         self.assertIsNone(sources.company_key("https://job-boards.greenhouse.io/embed/job_app?token=1"))  # names no company
         self.assertEqual(sources.company_key("https://jobs.lever.co/meesho/abc-123"), "lever:meesho")
         self.assertEqual(sources.company_key("https://jobs.ashbyhq.com/openai/xyz"), "ashby:openai")
