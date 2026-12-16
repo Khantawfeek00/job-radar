@@ -347,10 +347,6 @@
   "fails": 0,
   "name": "Wise"
  },
- "workday:hp|wd5|ExternalCareerSite": {
-  "fails": 2,
-  "name": "HP"
- },
  "workday:salesforce|wd12|External_Career_Site": {
   "fails": 0,
   "name": "Salesforce"
