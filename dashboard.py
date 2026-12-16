@@ -1,0 +1,250 @@
+"""Dashboard to manage the job radar, on this computer only:  python dashboard.py
+
+Edits toggles.json, profile.json and resume/resume.json. Save also commits and pushes them, because the scheduled runs on
+GitHub read them from there. Starting workflows and showing runs needs the GitHub CLI (gh), signed in.
+"""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import threading
+import webbrowser
+import datetime as dt
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import common
+import shortlist
+import sources
+from resume import render
+
+PORT = 8790
+FILES = {"toggles": common.ROOT / "toggles.json", "profile": common.ROOT / "profile.json",
+         "resume": common.ROOT / "resume" / "resume.json"}
+# companies.json too: find_companies.py adds to it on this computer
+SENT = ["toggles.json", "profile.json", "resume/resume.json", "state/companies.json"]
+LISTS = {"title_include": "titles to look for", "title_exclude": "titles to skip", "career_site_locations": "cities"}
+NUMBERS = {"max_years": (0, 40), "career_site_days": (1, 45)}  # 45: radar.SEEN_DAYS, older jobs would be listed again
+WORKFLOWS = {"find-jobs.yml": ["SHEET_WEBHOOK_URL", "SHEET_TOKEN"],
+             "prepare-application.yml": ["GEMINI_API_KEY", "GMAIL_USER", "GMAIL_APP_PASSWORD"]}
+WORKFLOWS["find-and-prepare.yml"] = [s for needs in WORKFLOWS.values() for s in needs]
+LOCK = threading.Lock()
+
+
+class Refused(Exception):
+    """Shown to the user as it is."""
+
+
+# ---------- settings ----------
+def read():
+    return {name: common.load(path, {}) for name, path in FILES.items()}
+
+
+def version(settings):
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+def problems(settings):
+    """What would break a run, in plain words. Also checked by the tests for the real files, before every run."""
+    out = []
+    for name, on in settings["toggles"].items():
+        if name not in sources.ALL or not isinstance(on, bool):
+            out.append(f"Workflows: {name} must be a known source, on or off")
+    profile = settings["profile"]
+    for key, label in LISTS.items():
+        words = profile.get(key)
+        if not isinstance(words, list) or not all(isinstance(w, str) and w.strip() for w in words):
+            out.append(f"Job search: {label} must be a list of words")
+        elif not words and key != "title_exclude":
+            out.append(f"Job search: add at least one entry to {label}")
+    for key, (low, high) in NUMBERS.items():
+        n = profile.get(key)
+        if type(n) is not int or not low <= n <= high:
+            out.append(f"Job search: {'years' if key == 'max_years' else 'days'} must be a whole number from {low} to {high}")
+    if not isinstance(profile.get("candidate_note"), str):
+        out.append("Resume: the note for the AI must be text")
+    return out + resume_problems(settings["resume"])
+
+
+def resume_problems(resume):
+    try:
+        render.to_latex(resume)  # reads every field the PDF needs
+        shortlist.years_of_experience(resume, dt.date.today())
+        ids = [b["id"] for part in resume["experience"] + resume["projects"] for b in part["bullets"]]
+        links = [c["url"] for c in resume["contact"] if c.get("url")]
+    except ValueError:
+        return ["Resume: write work dates like \"Sep 2023 -- Present\" or \"Jan 2023 -- Jul 2023\""]
+    except (KeyError, TypeError, AttributeError) as e:
+        return [f"Resume: a part is missing or has the wrong form ({e})"]
+    out = []
+    if len(ids) != len(set(ids)):
+        out.append("Resume: two bullet points have the same id")
+    if not resume["name"].strip():
+        out.append("Resume: add your name")
+    # render.py puts links into the LaTeX file as they are
+    out += [f"Resume: this link does not work: {u}" for u in links if not re.fullmatch(r"(https?://|mailto:)[^\s{}\\%#]+", u)]
+    return out
+
+
+def save(new, seen_version):
+    """Write the changed files, then send them to GitHub. Returns "" or why they are only on this computer."""
+    with LOCK:
+        now = read()
+        if seen_version != version(now):
+            raise Refused("The settings files changed since you opened this page. Reload it, then make your change again.")
+        merged = {"toggles": new["toggles"], "resume": new["resume"],
+                  "profile": now["profile"] | {k: new["profile"].get(k) for k in [*LISTS, *NUMBERS, "candidate_note"]}}
+        wrong = problems(merged)
+        if wrong:
+            raise Refused("\n".join(wrong))
+        for name, path in FILES.items():
+            if merged[name] != now[name]:
+                path.write_text(json.dumps(merged[name], indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return send()
+
+
+# ---------- git and GitHub ----------
+def run(*args):
+    """(worked, output). Never through a shell, so links and names are only ever text."""
+    try:
+        r = subprocess.run(args, cwd=common.ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    except FileNotFoundError:
+        return False, f"{args[0]} is not installed"
+    except subprocess.TimeoutExpired:
+        return False, f"{args[0]} took too long"
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
+
+
+def send():
+    _, branch = run("git", "branch", "--show-current")
+    if branch != "main":
+        return f"This folder is on the branch {branch or '(none)'}, and the scheduled runs use main."
+    if not run("git", "diff", "--quiet", "HEAD", "--", *SENT)[0]:
+        ok, out = run("git", "commit", "-m", "dashboard: update settings", "--", *SENT)
+        if not ok:
+            return out
+    ok, out = run("git", "pull", "--rebase")  # the runs commit state/ to main, so it has often moved
+    if not ok:
+        run("git", "rebase", "--abort")
+        return out
+    ok, out = run("git", "push")
+    return "" if ok else out
+
+
+def unsent():
+    ahead, count = run("git", "rev-list", "--count", "@{upstream}..HEAD")
+    return (ahead and count != "0") or not run("git", "diff", "--quiet", "HEAD", "--", *SENT)[0]
+
+
+def state():
+    settings = read()
+    companies = [key.split(":")[0] for key in common.load(common.STATE / "companies.json", {})]
+    return settings | {"version": version(settings), "unsent": unsent(), "sources": [
+        {"name": name, "companies": companies.count(name) if name in sources.BOARDS else None} for name in
+        sorted(sources.ALL, key=lambda n: (n not in sources.BOARDS, -companies.count(n)))]}
+
+
+def github():
+    ok, out = run("gh", "run", "list", "--limit", "8", "--json", "name,status,conclusion,createdAt,url,event")
+    if not ok:
+        raise Refused(f"Cannot read the runs from GitHub: {out}")
+    known, names = run("gh", "secret", "list", "--json", "name")
+    have = {s["name"] for s in json.loads(names)} if known else None
+    return {"runs": json.loads(out), "serpapi": have is None or "SERPAPI_API_KEY" in have,
+            "missing": {w: [s for s in needs if have is not None and s not in have] for w, needs in WORKFLOWS.items()}}
+
+
+def start(workflow, links):
+    if workflow not in WORKFLOWS:
+        raise Refused("There is no such workflow.")
+    args = ["gh", "workflow", "run", workflow, "--ref", "main"]
+    if workflow == "prepare-application.yml":
+        links = links.split()
+        if not links or not all(re.match(r"https?://", link) for link in links):
+            raise Refused("Paste at least one job link. Each must start with https://")
+        args += ["-f", f"links={' '.join(links)}"]
+    ok, out = run(*args)
+    if not ok:
+        raise Refused(f"GitHub did not start it: {out}")
+
+
+def preview(resume):
+    """Pages of the PDF this resume gives, also before it is saved."""
+    wrong = resume_problems(resume)
+    if wrong:
+        raise Refused("\n".join(wrong))
+    try:
+        with LOCK:
+            return render.compile_pdf(render.to_latex(resume), common.OUT / "preview")
+    except FileNotFoundError:
+        raise Refused("The preview needs LaTeX (pdflatex) on this computer. GitHub has its own, so your emails are not affected.")
+    except RuntimeError as e:
+        raise Refused(f"The PDF could not be made.\n{e}")
+
+
+# ---------- server ----------
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = sys.platform != "win32"  # on Windows it would let two dashboards share the port
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, body, kind="application/json", code=200):
+        body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        for k, v in {"Content-Type": kind, "Content-Length": len(body), "Cache-Control": "no-store", "X-Frame-Options": "DENY"}.items():
+            self.send_header(k, str(v))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_safely(self, answer):
+        # other websites open in this browser must not reach the dashboard: the Host check stops a faked address,
+        # and they cannot send the X-Radar header
+        here = {f"{h}:{self.server.server_port}" for h in ("localhost", "127.0.0.1")}
+        if self.headers.get("Host") not in here or (self.command == "POST" and self.headers.get("X-Radar") != "1"):
+            return self.reply({"error": "Not allowed"}, code=403)
+        try:
+            answer()
+        except Refused as e:
+            self.reply({"error": str(e)}, code=400)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as e:
+            self.reply({"error": f"{type(e).__name__}: {e}"}, code=500)
+
+    def do_GET(self):
+        pages = {"/": lambda: self.reply((common.ROOT / "dashboard.html").read_bytes(), "text/html; charset=utf-8"),
+                 "/api/state": lambda: self.reply(state()),
+                 "/api/github": lambda: self.reply(github()),
+                 "/preview.pdf": lambda: self.reply((common.OUT / "preview.pdf").read_bytes(), "application/pdf")}
+        self.handle_safely(pages.get(self.path.split("?")[0], lambda: self.reply({"error": "Not found"}, code=404)))
+
+    def do_POST(self):
+        def answer():
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            if self.path == "/api/save":
+                not_sent = save(body, body["version"])
+                self.reply({"not_sent": not_sent, "state": state()})
+            elif self.path == "/api/run":
+                start(body["workflow"], body.get("links", ""))
+                self.reply({})
+            elif self.path == "/api/preview":
+                self.reply({"pages": preview(body)})
+            else:
+                self.reply({"error": "Not found"}, code=404)
+        self.handle_safely(answer)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    try:
+        server = Server(("127.0.0.1", PORT), Handler)
+    except OSError:
+        sys.exit(f"Port {PORT} is in use. If the dashboard is already open, it is at http://localhost:{PORT}")
+    print(run("git", "pull", "--ff-only")[1] or "up to date with GitHub")  # start from the newest settings
+    print(f"Dashboard: http://localhost:{PORT}   (Ctrl+C stops it)")
+    if "--no-browser" not in sys.argv:
+        webbrowser.open(f"http://localhost:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

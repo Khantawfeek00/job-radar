@@ -229,7 +229,19 @@ python radar.py prepare LINK LINK         # also needs the Gmail keys
 python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resume PDF
 ```
 
+## Dashboard
+
+```
+python dashboard.py
+```
+
+Opens http://localhost:8790, on this computer only: switch sources on or off, change roles, cities, days and your resume,
+preview the PDF, start the workflows and see their last runs. **Save** writes the files below and pushes them to `main`,
+because the scheduled runs read them from GitHub. Starting workflows needs the GitHub CLI (`gh auth login`).
+
 ## Change what it looks for
+
+The dashboard edits these files; you can also edit them by hand.
 
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
 - Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `blocked_sources`:

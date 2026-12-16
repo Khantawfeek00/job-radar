@@ -15,8 +15,9 @@ import tailor
 from resume import render
 from sources import google_jobs, linkedin_jobs, linkedin_posts, workday
 
-PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text(encoding="utf-8"))
-RESUME = json.loads((Path(__file__).parent / "resume" / "resume.json").read_text(encoding="utf-8"))
+# fixed copies: the real files are yours to change, and every run on GitHub starts with these tests
+PROFILE = json.loads((Path(__file__).parent / "test_data" / "profile.json").read_text(encoding="utf-8"))
+RESUME = json.loads((Path(__file__).parent / "test_data" / "resume.json").read_text(encoding="utf-8"))
 
 
 def serp(title, company="Acme", location="Bengaluru, Karnataka, India", posted="5 hours ago", links=()):

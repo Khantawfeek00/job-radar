@@ -5,7 +5,7 @@ from pathlib import Path
 
 import shortlist as sl
 
-RESUME = json.loads((Path(__file__).parent / "resume" / "resume.json").read_text(encoding="utf-8"))
+RESUME = json.loads((Path(__file__).parent / "test_data" / "resume.json").read_text(encoding="utf-8"))
 HAVE = sl.resume_keywords(RESUME)
 TODAY = dt.date(2026, 12, 15)
 YEARS = 3.2
