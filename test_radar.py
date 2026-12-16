@@ -7,12 +7,13 @@ from pathlib import Path
 from unittest import mock
 
 import common
+import find_companies
 import radar
 import sheet
 import sources
 import tailor
 from resume import render
-from sources import google_jobs, greenhouse_search, linkedin_jobs, linkedin_posts, workday
+from sources import google_jobs, linkedin_jobs, linkedin_posts, workday
 
 PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text(encoding="utf-8"))
 RESUME = json.loads((Path(__file__).parent / "resume" / "resume.json").read_text(encoding="utf-8"))
@@ -92,23 +93,24 @@ class RadarTest(unittest.TestCase):
             [job] = linkedin_jobs.search(PROFILE | {"search_terms": ["java"]})
         self.assertEqual((job["url"], job["via"]), ("https://in.linkedin.com/jobs/view/1", "LinkedIn"))
 
-    def test_greenhouse_search_adds_companies_read_in_the_same_run(self):
-        base = "http://job-boards.greenhouse.io/"
-        results = [{"title": "Job Application for Senior Backend Engineer at Eltropy Inc.", "link": base + "eltropyinc/jobs/1"},
-                   {"title": "Jobs at MiQ Job Board", "link": base + "tradingco"},                    # no name to trust: the slug
-                   {"title": "Job Application for Software Engineer at Ni...", "link": base + "nirmata/jobs/2"},  # cut off
-                   {"title": "Software Engineer", "link": base + "embed/job_app?token=1"}]
-        feed = lambda url: {"jobs": [{"id": 1, "title": "Software Engineer", "location": {"name": "Pune"}, "absolute_url": url,
-                                      "first_published": "2026-12-15T10:00:00-05:00"}]} if url.endswith("/jobs") else {"content": "Java"}
-        companies, today = {}, dt.date(2026, 12, 16)
-        with mock.patch.object(greenhouse_search, "google", return_value={"organic_results": results}) as search, \
-                mock.patch.object(common, "http_json", side_effect=feed):
-            jobs, _, failed = radar.collect(["greenhouse", "greenhouse_search"], PROFILE, {}, companies, today)
-        self.assertEqual((search.call_count, failed), (1, []))
-        self.assertEqual({k: c["name"] for k, c in companies.items()}, {
-            "greenhouse:eltropyinc": "Eltropy Inc.", "greenhouse:tradingco": "tradingco", "greenhouse:nirmata": "nirmata"})
-        self.assertEqual(sorted((j["company"], j["title"]) for j in jobs), [  # from the feeds; nothing from Google's own text
-            ("Eltropy Inc.", "Software Engineer"), ("nirmata", "Software Engineer"), ("tradingco", "Software Engineer")])
+    def test_find_companies_adds_only_those_that_fit(self):
+        job = lambda title, place: {"title": title, "location": {"name": place}, "company_name": "\u200bFit Ltd "}
+        boards = {"fit": [job("Accountant", "Paris"), job("Java Developer", "Pune, India")], "known": [job("Java Developer", "Pune")],
+                  "abroad": [job("Java Developer", "Remote - US")], "other": [job("Accountant", "Pune")], "empty": []}
+
+        def fake(url):
+            if url == find_companies.LIST:
+                return [*boards, "Fit", "gone", "bad/../slug"]
+            slug = url.split("/")[-2]
+            if slug not in boards:
+                raise radar.urllib.error.HTTPError(url, 404, "gone", {}, None)
+            return {"jobs": boards[slug]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
+                mock.patch.object(common, "http_json", side_effect=fake):
+            (Path(tmp) / "companies.json").write_text('{"greenhouse:known": {"name": "Mine", "fails": 1}}')
+            find_companies.main()
+            saved = json.loads((Path(tmp) / "companies.json").read_text())
+        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1}, "greenhouse:fit": {"name": "Fit Ltd", "fails": 0}})
 
     def test_linkedin_posts(self):
         link = "https://www.linkedin.com/posts/x_hiring-java-activity-7538105458906189824-oNvb"

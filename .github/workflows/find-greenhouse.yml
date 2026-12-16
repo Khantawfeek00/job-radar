@@ -10,5 +10,5 @@ jobs:
   find:
     uses: ./.github/workflows/find-jobs.yml
     with:
-      sources: greenhouse_search greenhouse   # the search needs SERPAPI_API_KEY; uses 1 search
+      sources: greenhouse
     secrets: inherit

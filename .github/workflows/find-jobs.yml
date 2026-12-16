@@ -48,7 +48,7 @@ jobs:
       - name: Find jobs
         id: radar
         env:
-          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}       # only for greenhouse_search, google_jobs and the linkedin sources
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}       # only for google_jobs and the linkedin sources
           SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}   # required: the sheet is where the jobs go
           SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
           SOURCES: ${{ inputs.sources }}
