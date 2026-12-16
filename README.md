@@ -9,6 +9,7 @@ Jobs come from these sources, one Python file each in `sources/`:
 | Source | Reads | Switch | Cost per run |
 |---|---|---|---|
 | `greenhouse` | public job feeds of the Greenhouse companies in `state/companies.json` | on | free, no key |
+| `greenhouse_search` | Google through SerpApi: finds companies hiring in India on Greenhouse and adds them to the list; `greenhouse` then reads their openings | on | 1 search |
 | `lever` | public job feeds of the Lever companies in `state/companies.json` | on | free, no key |
 | `ashby` | public job feeds of the Ashby companies in `state/companies.json` | on | free, no key |
 | `smartrecruiters` | public job feeds of the SmartRecruiters companies in `state/companies.json` | on | free, no key |
@@ -17,8 +18,8 @@ Jobs come from these sources, one Python file each in `sources/`:
 | `linkedin_jobs` | LinkedIn listings, as Google Jobs shows them | off | 2 searches |
 | `linkedin_posts` | "We are hiring" posts from the past week, as Google shows them; no score, only the first lines are known | off | 2 searches |
 
-The last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a month) and use one search per entry in
-`search_terms`. Nothing opens LinkedIn itself: it blocks scripts, and automated reading is against its terms.
+`greenhouse_search` and the last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a month). The last three
+use one search per entry in `search_terms`. Nothing opens LinkedIn itself: it blocks scripts, and automated reading is against its terms.
 
 ### Switch sources on and off
 
@@ -34,8 +35,8 @@ The last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a mont
 - **On:** the source is part of the scheduled run (3x a day) and of Find and prepare. **Off, or not listed:** it is skipped.
 - A source's own workflow ("Find: Lever") always runs when you start it, also when its switch is off.
 - A wrong name or value stops the run with a message, so a typo cannot silently skip a source.
-- `google_jobs`, `linkedin_jobs` and `linkedin_posts` use 2 searches each per run: about 180 a month each when on. The free
-  plan's 250 cover one of them.
+- `google_jobs`, `linkedin_jobs` and `linkedin_posts` use 2 searches each per run: about 180 a month each when on.
+  `greenhouse_search` uses 1: about 90 a month. The free plan's 250 cover `greenhouse_search` or one of the others, not both.
 
 Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities).
 
@@ -90,7 +91,7 @@ Two new files and a switch; no existing code changes. Filtering, scoring, duplic
        return [common.new_job(j["company"], j["title"], j["city"], j["date"], j["url"], "My site", j["text"]) for j in data]
    ```
 
-2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and `sources: mysite`.
+2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and use `sources: mysite`.
 3. `toggles.json`: add `"mysite": true` to include it in the scheduled run.
 
 Try it with `python radar.py find --dry-run mysite`. `sources/__init__.py` describes the rest, such as platforms read company
@@ -204,12 +205,12 @@ GitHub emails you about the failed run. Prepare application delivers by email an
 
 1. Create a **private** GitHub repo and push this folder to it.
 2. Get the keys:
-   - SerpApi (only for `google_jobs` and the LinkedIn sources): sign up at serpapi.com. Free plan: 250 searches a month.
+   - SerpApi (only for `greenhouse_search`, `google_jobs` and the LinkedIn sources): sign up at serpapi.com. Free plan: 250 searches a month.
    - Gemini: create an API key in Google AI Studio. `gemini-4-hydrogen` has a free tier; `gemini-4-neon` needs billing (set `GEMINI_MODEL` to switch).
    - Gmail (Prepare application only): turn on 2-Step Verification, then create an App Password (Google Account > Security > App passwords).
 3. Repo > Settings > Secrets and variables > Actions > New repository secret:
    `SHEET_WEBHOOK_URL` + `SHEET_TOKEN` (Google Sheet, needed). For Prepare application also `GEMINI_API_KEY`,
-   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`. `SERPAPI_API_KEY` for `google_jobs` and the LinkedIn sources.
+   `GMAIL_USER` (your Gmail address), `GMAIL_APP_PASSWORD`. `SERPAPI_API_KEY` for `greenhouse_search`, `google_jobs` and the LinkedIn sources.
    Optional variable `GEMINI_MODEL` to switch models.
 4. Actions tab > Find jobs > Run workflow, to test once by hand.
 
@@ -252,5 +253,6 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
   for 89 sites), the same load as a person opening each careers page once. Only the public job feeds are read; nothing logs in.
 - Many Workday sites answer scripts with "429 Too Many Requests" from the first request. The radar does not try to get
   around that: it skips the site and drops it after 3 runs. Greenhouse, Lever, Ashby and SmartRecruiters feeds have no such block.
-- Coverage: career sites only find companies on the list. A test run on 89 sites read 11,259 openings and found
+- Coverage: career sites only find companies on the list. `greenhouse_search` adds Greenhouse ones: each run searches one
+  random role and city (`ROLES`, `PLACES` in its file), since the same search keeps finding the same companies. A test run on 89 sites read 11,259 openings and found
   11 fresh matches in India (7 days); with 41 sites it found 3.

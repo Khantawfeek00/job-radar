@@ -12,7 +12,7 @@ import sheet
 import sources
 import tailor
 from resume import render
-from sources import google_jobs, linkedin_jobs, linkedin_posts, workday
+from sources import google_jobs, greenhouse_search, linkedin_jobs, linkedin_posts, workday
 
 PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text(encoding="utf-8"))
 RESUME = json.loads((Path(__file__).parent / "resume" / "resume.json").read_text(encoding="utf-8"))
@@ -92,6 +92,24 @@ class RadarTest(unittest.TestCase):
             [job] = linkedin_jobs.search(PROFILE | {"search_terms": ["java"]})
         self.assertEqual((job["url"], job["via"]), ("https://in.linkedin.com/jobs/view/1", "LinkedIn"))
 
+    def test_greenhouse_search_adds_companies_read_in_the_same_run(self):
+        base = "http://job-boards.greenhouse.io/"
+        results = [{"title": "Job Application for Senior Backend Engineer at Eltropy Inc.", "link": base + "eltropyinc/jobs/1"},
+                   {"title": "Jobs at MiQ Job Board", "link": base + "tradingco"},                    # no name to trust: the slug
+                   {"title": "Job Application for Software Engineer at Ni...", "link": base + "nirmata/jobs/2"},  # cut off
+                   {"title": "Software Engineer", "link": base + "embed/job_app?token=1"}]
+        feed = lambda url: {"jobs": [{"id": 1, "title": "Software Engineer", "location": {"name": "Pune"}, "absolute_url": url,
+                                      "first_published": "2026-12-15T10:00:00-05:00"}]} if url.endswith("/jobs") else {"content": "Java"}
+        companies, today = {}, dt.date(2026, 12, 16)
+        with mock.patch.object(greenhouse_search, "google", return_value={"organic_results": results}) as search, \
+                mock.patch.object(common, "http_json", side_effect=feed):
+            jobs, _, failed = radar.collect(["greenhouse", "greenhouse_search"], PROFILE, {}, companies, today)
+        self.assertEqual((search.call_count, failed), (1, []))
+        self.assertEqual({k: c["name"] for k, c in companies.items()}, {
+            "greenhouse:eltropyinc": "Eltropy Inc.", "greenhouse:tradingco": "tradingco", "greenhouse:nirmata": "nirmata"})
+        self.assertEqual(sorted((j["company"], j["title"]) for j in jobs), [  # from the feeds; nothing from Google's own text
+            ("Eltropy Inc.", "Software Engineer"), ("nirmata", "Software Engineer"), ("tradingco", "Software Engineer")])
+
     def test_linkedin_posts(self):
         link = "https://www.linkedin.com/posts/x_hiring-java-activity-7538105458906189824-oNvb"
         results = [{"title": "Priya S.'s Post", "link": link + "?trk=1", "source": "LinkedIn · Priya S.",
@@ -163,6 +181,7 @@ class RadarTest(unittest.TestCase):
     def test_company_key_from_apply_links(self):
         self.assertEqual(sources.company_key("https://job-boards.greenhouse.io/stripe/jobs/123"), "greenhouse:stripe")
         self.assertEqual(sources.company_key("https://boards.greenhouse.io/embed/job_app?for=okta&token=1"), "greenhouse:okta")
+        self.assertIsNone(sources.company_key("https://job-boards.greenhouse.io/embed/job_app?token=1"))  # names no company
         self.assertEqual(sources.company_key("https://jobs.lever.co/meesho/abc-123"), "lever:meesho")
         self.assertEqual(sources.company_key("https://jobs.ashbyhq.com/openai/xyz"), "ashby:openai")
         self.assertEqual(sources.company_key("https://jobs.smartrecruiters.com/Freshworks/7440-sde"), "smartrecruiters:Freshworks")
