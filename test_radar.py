@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import common
+import find_companies
 import radar
 import sheet
 import sources
@@ -92,6 +93,25 @@ class RadarTest(unittest.TestCase):
             [job] = linkedin_jobs.search(PROFILE | {"search_terms": ["java"]})
         self.assertEqual((job["url"], job["via"]), ("https://in.linkedin.com/jobs/view/1", "LinkedIn"))
 
+    def test_find_companies_adds_only_those_that_fit(self):
+        job = lambda title, place: {"title": title, "location": {"name": place}, "company_name": "\u200bFit Ltd "}
+        boards = {"fit": [job("Accountant", "Paris"), job("Java Developer", "Pune, India")], "known": [job("Java Developer", "Pune")],
+                  "abroad": [job("Java Developer", "Remote - US")], "other": [job("Accountant", "Pune")], "empty": []}
+
+        def fake(url):
+            if url == find_companies.LIST:
+                return [*boards, "Fit", "gone", "bad/../slug"]
+            slug = url.split("/")[-2]
+            if slug not in boards:
+                raise radar.urllib.error.HTTPError(url, 404, "gone", {}, None)
+            return {"jobs": boards[slug]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
+                mock.patch.object(common, "http_json", side_effect=fake):
+            (Path(tmp) / "companies.json").write_text('{"greenhouse:known": {"name": "Mine", "fails": 1}}')
+            find_companies.main()
+            saved = json.loads((Path(tmp) / "companies.json").read_text())
+        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1}, "greenhouse:fit": {"name": "Fit Ltd", "fails": 0}})
+
     def test_linkedin_posts(self):
         link = "https://www.linkedin.com/posts/x_hiring-java-activity-7538105458906189824-oNvb"
         results = [{"title": "Priya S.'s Post", "link": link + "?trk=1", "source": "LinkedIn · Priya S.",
@@ -141,10 +161,11 @@ class RadarTest(unittest.TestCase):
 
     def test_india_places(self):
         places = PROFILE["career_site_locations"]
-        for loc in ("Hyderabad", "Pune, Maharashtra", "Bangalore, IND", "Gurugram, Haryana", "Remote - India"):
-            self.assertTrue(radar.has_any(loc, places), loc)
-        for loc in ("Indianapolis, IN", "Remote - US", "Singapore"):
-            self.assertFalse(radar.has_any(loc, places), loc)
+        for loc in ("Hyderabad", "Pune, Maharashtra", "Bangalore, IND", "Bengaluru, India", "Nagpur",
+                    "India", "Remote - India", "India (Remote)"):
+            self.assertTrue(radar.place_ok(loc, places), loc)
+        for loc in ("Indianapolis, IN", "Remote - US", "Gurugram, Haryana", "Chennai, India", "Remote", ""):
+            self.assertFalse(radar.place_ok(loc, places), loc)
 
     def test_collect_filters_and_dedupes(self):
         results = [serp("Java Backend Developer"),
@@ -163,6 +184,8 @@ class RadarTest(unittest.TestCase):
     def test_company_key_from_apply_links(self):
         self.assertEqual(sources.company_key("https://job-boards.greenhouse.io/stripe/jobs/123"), "greenhouse:stripe")
         self.assertEqual(sources.company_key("https://boards.greenhouse.io/embed/job_app?for=okta&token=1"), "greenhouse:okta")
+        self.assertEqual(sources.company_key("https://boards.greenhouse.io/embed/job_board?for=okta"), "greenhouse:okta")
+        self.assertIsNone(sources.company_key("https://job-boards.greenhouse.io/embed/job_app?token=1"))  # names no company
         self.assertEqual(sources.company_key("https://jobs.lever.co/meesho/abc-123"), "lever:meesho")
         self.assertEqual(sources.company_key("https://jobs.ashbyhq.com/openai/xyz"), "ashby:openai")
         self.assertEqual(sources.company_key("https://jobs.smartrecruiters.com/Freshworks/7440-sde"), "smartrecruiters:Freshworks")

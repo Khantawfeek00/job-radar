@@ -37,7 +37,8 @@ The last three need the `SERPAPI_API_KEY` secret (free plan: 250 searches a mont
 - `google_jobs`, `linkedin_jobs` and `linkedin_posts` use 2 searches each per run: about 180 a month each when on. The free
   plan's 250 cover one of them.
 
-Jobs anywhere in India count (`career_site_locations`: India, IND and 40 Indian cities).
+Career-site jobs count only in Bengaluru, Pune, Hyderabad and Nagpur (`career_site_locations`), remote in India, or when the
+place is just "India"; posted in the last 14 days.
 
 **Where the job links are:** the Google Sheet's **Openings** tab, "Apply link" column, one row per job, newest day
 first, with Status (To apply / Applied / Skipped), Outcome and Notes for you to fill in. The **Companies** tab lists
@@ -90,7 +91,7 @@ Two new files and a switch; no existing code changes. Filtering, scoring, duplic
        return [common.new_job(j["company"], j["title"], j["city"], j["date"], j["url"], "My site", j["text"]) for j in data]
    ```
 
-2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and `sources: mysite`.
+2. `.github/workflows/find-mysite.yml`: copy `find-greenhouse.yml`, change its name and use `sources: mysite`.
 3. `toggles.json`: add `"mysite": true` to include it in the scheduled run.
 
 Try it with `python radar.py find --dry-run mysite`. `sources/__init__.py` describes the rest, such as platforms read company
@@ -118,7 +119,7 @@ sequenceDiagram
             GA->>Sites: read public job feed (no key)
             Sites-->>GA: all openings
         end
-        Note over GA: keep a job only if: posted in the last 7 days,<br/>title fits, located in India, title asks at most max_years,<br/>not listed in the last 45 days
+        Note over GA: keep a job only if: posted in the last 14 days,<br/>title fits, in one of your 4 cities or remote in India, title asks at most max_years,<br/>not listed in the last 45 days
         GA->>Sites: full description of kept jobs only
         GA->>GA: shortlist score each job
         GA->>Sheet: every opening
@@ -143,7 +144,7 @@ sequenceDiagram
 Details:
 
 - **Filter, no AI:** title include/exclude words; title asks for at most `max_years` years ("10+ yrs" is dropped);
-  location words (`career_site_locations`); posted within `career_site_days` (7); not listed in the last 45 days.
+  location words (`career_site_locations`); posted within `career_site_days` (14); not listed in the last 45 days.
   Jobs with no date are kept and listed once.
 - **Guard:** `resume/render.py` keeps only safe edits. Bullets and summary may be reworded, but every number must stay the
   same. Skills may be reordered, never added. All text is LaTeX-escaped and pdflatex runs without shell escape.
@@ -233,7 +234,8 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
 - Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `blocked_sources`:
   `profile.json`. Each extra search term costs 1 more SerpApi search per run of a source that uses it.
-- Companies: `state/companies.json`. Add one by hand with the key from its apply link: `greenhouse:<slug>`
+- Companies: `state/companies.json`. `python find_companies.py` checks a public list of about 8,300 Greenhouse names and adds
+  those hiring for your roles in your places (free, no key, 30 minutes; run it about once a month). Or add one by hand with the key from its apply link: `greenhouse:<slug>`
   (boards.greenhouse.io/<slug>), `lever:<slug>` (jobs.lever.co/<slug>), `ashby:<slug>` (jobs.ashbyhq.com/<slug>),
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),
   `workday:<tenant>|<wdN>|<site>` (<tenant>.<wdN>.myworkdayjobs.com/<site>), as `{"name": "Acme", "fails": 0}`.
@@ -243,13 +245,13 @@ python resume/render.py resume/resume.json out/Tawfeek_Khan_Resume   # base resu
 
 ## Costs and limits
 
-- GitHub Actions: a private repo gets 2,000 free minutes a month; Find jobs takes about 3 minutes (3 runs a day: about 270 a month).
+- GitHub Actions: a private repo gets 2,000 free minutes a month; Find jobs takes about 8 minutes (3 runs a day: about 720 a month).
 - SerpApi: free plan is a hard cap. If it runs out, the sources that use it fail and GitHub emails you; the free ones go on.
 - Gemini: the `gemini-4-hydrogen` free tier allows 20 calls a day. One job is one call. Links over the limit are reported as not prepared.
 - Google Jobs dates are relative ("5 hours ago"), so "fresh" means up to 2 days old. Many LinkedIn listings have no date;
   they are kept and listed once, so some are old. Post dates are exact: they come from the post's link.
-- Career sites: no key and no quota. Each run makes about one request per company, 1 second apart (about 3 minutes
-  for 89 sites), the same load as a person opening each careers page once. Only the public job feeds are read; nothing logs in.
+- Career sites: no key and no quota. Each run makes about one request per company, 1 second apart (about 8 minutes
+  for 217 sites), the same load as a person opening each careers page once. Only the public job feeds are read; nothing logs in.
 - Many Workday sites answer scripts with "429 Too Many Requests" from the first request. The radar does not try to get
   around that: it skips the site and drops it after 3 runs. Greenhouse, Lever, Ashby and SmartRecruiters feeds have no such block.
 - Coverage: career sites only find companies on the list. A test run on 89 sites read 11,259 openings and found

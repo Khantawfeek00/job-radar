@@ -32,6 +32,8 @@ YEARS_RE = re.compile(r"\b(\d{1,2})\s*(?:\+|-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*(?
 FRESH_RE = re.compile(r"^\s*(\d+\s+(minute|hour)s?|an?\s+(minute|hour)|[12]\s+days?|a\s+day)\s+ago", re.I)
 MAX_FAILS = 3  # a company whose feed fails this many runs in a row (gone, or blocks scripts) is dropped from the list
 MULTI_LOC = re.compile(r"^\d+ Locations$")  # Workday list text; the real places come with the job's details
+# "India", "Remote - India", "India (Remote)"; not "Chennai, India" or "Remote - US"
+ANYWHERE_IN_INDIA = re.compile(r"^\W*india\W*$|^(?=.*\bremote\b).*\b(?:india|ind)\b", re.I)
 READ_ERRORS = (urllib.error.URLError, TimeoutError, ValueError, KeyError)
 
 
@@ -47,6 +49,10 @@ def title_ok(title, profile):
     asked = [int(m) for m in YEARS_RE.findall(title or "")]
     return (has_any(title, profile["title_include"]) and not has_any(title, profile["title_exclude"])
             and not (asked and min(asked) > profile["max_years"]))
+
+
+def place_ok(location, places):
+    return has_any(location, places) or bool(ANYWHERE_IN_INDIA.search(location or ""))
 
 
 def prune_seen(seen, today):
@@ -104,7 +110,7 @@ def collect(names, profile, seen, companies, today):
             continue
         # searches already ask for India; career sites list the whole world
         places = profile["career_site_locations"] if is_board else profile["locations"]
-        ok = title_ok(job["title"], profile) and (has_any(job["location"], places) or
+        ok = title_ok(job["title"], profile) and (place_ok(job["location"], places) or
                                                    ("detail" in job and MULTI_LOC.match(job["location"])))
         if ok and "detail" in job:
             try:
@@ -114,7 +120,7 @@ def collect(names, profile, seen, companies, today):
                 continue
             finally:
                 time.sleep(common.PAUSE)
-            ok = has_any(job["location"], places)
+            ok = place_ok(job["location"], places)
         if ok:
             jobs[job["id"]] = job
         elif not is_board:
