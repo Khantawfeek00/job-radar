@@ -130,6 +130,7 @@ class DashboardTest(unittest.TestCase):
             popen.return_value.poll.return_value = None
             dashboard.start_here("find-jobs.yml", "")
             self.assertEqual(popen.call_args.args[0][2:], ["radar.py", "find", "--dry-run"])  # never the sheet
+            self.assertEqual(dashboard.HERE["find-companies"], ["find_companies.py"])
             with self.assertRaisesRegex(dashboard.Refused, "already"):
                 dashboard.start_here("find-jobs.yml", "")
             (Path(tmp) / "run.log").write_text("lever: 3 listings\nsources that failed:\n  ashby: gone")
@@ -140,6 +141,21 @@ class DashboardTest(unittest.TestCase):
             dashboard.stop_here()
             popen.return_value.terminate.assert_called_once()
             self.assertEqual(dashboard.here(), {})
+
+    def test_add_company_from_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
+                mock.patch.object(dashboard.sources.BOARDS["lever"], "board", return_value=[]) as board:
+            (Path(tmp) / "companies.json").write_text('{"Lever:Acme": {"name": "Acme", "fails": 0}}')
+            for link, words in (("https://example.com/jobs/1", "Paste a job link"), ("https://jobs.lever.co/acme/123", "already")):
+                with self.assertRaisesRegex(dashboard.Refused, words):
+                    dashboard.add_company(link)
+            self.assertEqual(dashboard.add_company(" https://jobs.lever.co/new-co/123/apply "), "New Co")
+            board.side_effect = OSError("404")
+            with self.assertRaisesRegex(dashboard.Refused, "Could not read"):
+                dashboard.add_company("https://jobs.lever.co/closed/1")
+            saved = json.loads((Path(tmp) / "companies.json").read_text())
+        self.assertEqual(list(saved), ["Lever:Acme", "lever:new-co"])
+        self.assertEqual(saved["lever:new-co"]["added"], dt.date.today().isoformat())
 
     def test_other_websites_cannot_use_it(self):
         server = dashboard.Server(("127.0.0.1", 0), dashboard.Handler)

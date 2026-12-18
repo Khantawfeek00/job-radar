@@ -94,24 +94,42 @@ class RadarTest(unittest.TestCase):
             [job] = linkedin_jobs.search(PROFILE | {"search_terms": ["java"]})
         self.assertEqual((job["url"], job["via"]), ("https://in.linkedin.com/jobs/view/1", "LinkedIn"))
 
-    def test_find_companies_adds_only_those_that_fit(self):
-        job = lambda title, place: {"title": title, "location": {"name": place}, "company_name": "\u200bFit Ltd "}
-        boards = {"fit": [job("Accountant", "Paris"), job("Java Developer", "Pune, India")], "known": [job("Java Developer", "Pune")],
-                  "abroad": [job("Java Developer", "Remote - US")], "other": [job("Accountant", "Pune")], "empty": []}
+    def test_find_companies_adds_those_hiring_in_your_places_and_goes_on_next_time(self):
+        gh = lambda title, place: {"title": title, "location": {"name": place}, "company_name": "\u200bFit Ltd ",
+                                   "absolute_url": "https://x/1", "id": 1}
+        lever = lambda place: {"text": "Accountant", "categories": {"location": place}, "createdAt": 0, "hostedUrl": "https://x/2"}
+        lists = {"greenhouse": ["fit", "Fit", "known", "abroad", "gone", "busy", "bad/../slug"], "lever": ["acme-labs", "far"],
+                 "ashby": [], "workday": ["bad"]}
+        boards = {"fit": [gh("Accountant", "Paris"), gh("Accountant", "Pune, India")], "known": [gh("Java Developer", "Pune")],
+                  "abroad": [gh("Java Developer", "Remote - US")], "acme-labs": [lever("India")], "far": [lever("Berlin")]}
 
         def fake(url):
-            if url == find_companies.LIST:
-                return [*boards, "Fit", "gone", "bad/../slug"]
-            slug = url.split("/")[-2]
+            platform = next((p for p in lists if url == find_companies.LIST.format(p)), None)
+            if platform:
+                return lists[platform]
+            slug = url.split("/")[-2] if "greenhouse" in url else url.split("/")[-1].split("?")[0]
+            if slug == "busy":
+                raise OSError("timed out")                       # failed: checked again next run
             if slug not in boards:
                 raise radar.urllib.error.HTTPError(url, 404, "gone", {}, None)
-            return {"jobs": boards[slug]}
+            return {"jobs": boards[slug]} if "greenhouse" in url else boards[slug]
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
-                mock.patch.object(common, "http_json", side_effect=fake):
+                mock.patch.object(find_companies, "SCAN", Path(tmp) / "scan.json"), mock.patch.object(common, "OUT", Path(tmp)), \
+                mock.patch.object(find_companies.time, "sleep"), mock.patch.object(common, "http_json", side_effect=fake) as http:
             (Path(tmp) / "companies.json").write_text('{"greenhouse:known": {"name": "Mine", "fails": 1}}')
             find_companies.main()
             saved = json.loads((Path(tmp) / "companies.json").read_text())
-        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1}, "greenhouse:fit": {"name": "Fit Ltd", "fails": 0}})
+            checked = json.loads((Path(tmp) / "scan.json").read_text())
+            http.reset_mock()
+            find_companies.main()                               # the same week: only what failed
+            asked = [c.args[0] for c in http.call_args_list if "githubusercontent" not in c.args[0]]
+        today = dt.date.today().isoformat()
+        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1},
+                                 "greenhouse:fit": {"name": "Fit Ltd", "fails": 0, "added": today},
+                                 "lever:acme-labs": {"name": "Acme Labs", "fails": 0, "added": today}})
+        self.assertEqual(sorted(checked), ["greenhouse:abroad", "greenhouse:fit", "greenhouse:gone", "greenhouse:known",
+                                           "lever:acme-labs", "lever:far"])  # not the bad names, nor busy
+        self.assertEqual(asked, ["https://boards-api.greenhouse.io/v1/boards/busy/jobs"])
 
     def test_linkedin_posts(self):
         link = "https://www.linkedin.com/posts/x_hiring-java-activity-7538105458906189824-oNvb"

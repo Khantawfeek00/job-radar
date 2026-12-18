@@ -255,8 +255,12 @@ The dashboard edits these files; you can also edit them by hand.
 - Resume content: `resume/resume.json` (the only source of facts Gemini may use).
 - Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `blocked_sources`:
   `profile.json`. Each extra search term costs 1 more SerpApi search per run of a source that uses it.
-- Companies: `state/companies.json`. `python find_companies.py` checks a public list of about 8,300 Greenhouse names and adds
-  those hiring for your roles in your places (free, no key, 30 minutes; run it about once a month). Or add one by hand with the key from its apply link: `greenhouse:<slug>`
+- Companies: `state/companies.json`. **Find companies** in the dashboard (or `python find_companies.py`) checks a public list
+  of about 22,600 career sites on Greenhouse, Lever, Ashby and Workday, and adds those with any job in your places. It runs on
+  your computer, not GitHub: free, no key, about 3 hours the first time. You can stop it any time; `out/scan.json` keeps the
+  day each site was checked, so the next run goes on from there and skips sites checked in the last 7 days. Run it about
+  once a week, then click **Send to GitHub**. Most Workday sites block scripts and are skipped.
+  To add one company, paste a job link under **Add a company** in the dashboard, or add it by hand with the key from its apply link: `greenhouse:<slug>`
   (boards.greenhouse.io/<slug>), `lever:<slug>` (jobs.lever.co/<slug>), `ashby:<slug>` (jobs.ashbyhq.com/<slug>),
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),
   `workday:<tenant>|<wdN>|<site>` (<tenant>.<wdN>.myworkdayjobs.com/<site>), as `{"name": "Acme", "fails": 0}`.

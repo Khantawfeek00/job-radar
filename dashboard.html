@@ -220,12 +220,13 @@ function drawWorkflows() {
       companies == null && el("span", { className: "bad", "data-key": name })), on))
   })
   $("page-workflows").replaceChildren(
-    group("Where to look for jobs", "Sources that are on run by themselves at about 9:17 AM, 2:17 PM and 7:17 PM India time. GitHub can start them late.", el("ul", { className: "rows" }, rows)),
+    group("Where to look for jobs", "Sources that are on run by themselves at about 9:17 AM, 2:17 PM and 7:17 PM India time. GitHub can start them late.", el("ul", { className: "rows" }, rows), addCompany()),
     group("Run now", "On GitHub, new jobs go to your Google Sheet and your computer can be off. Here, Find jobs only fills the Jobs page: nothing is sent.",
       el("ul", { className: "rows" },
         runRow("find-jobs.yml", "Find jobs", "Looks for new matching jobs. Takes about 8 minutes."),
         runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
-        runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones. GitHub only.")),
+        runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones. GitHub only."),
+        runRow("find-companies", "Find companies", "Checks about 22,600 companies on Greenhouse, Lever, Ashby and Workday and adds those hiring in your places. This computer only, about 3 hours the first time. Stop any time: it goes on where it stopped, and skips companies checked in the last 7 days.")),
       el("div", { id: "here", className: "group", role: "status", style: "gap: .5rem", hidden: true })),
     group("Last runs on GitHub", null, el("div", { id: "runs" })))
   drawGithub(); drawHere()
@@ -233,12 +234,13 @@ function drawWorkflows() {
 drawWorkflows.keys = () => document.querySelectorAll("[data-key]").forEach((e) =>
   e.textContent = gh && !gh.serpapi && s.toggles[e.dataset.key] ? ". Will fail: GitHub has no SERPAPI_API_KEY secret" : "")
 function runRow(file, name, what, links) {
-  const note = el("span", { className: "soft" }, what), go = el("button", { type: "button", "data-run": file, "aria-label": `Run ${name} on GitHub` }, "Run on GitHub")
+  const note = el("span", { className: "soft" }, what), onGithub = file.endsWith(".yml")
+  const go = onGithub && el("button", { type: "button", "data-run": file, "aria-label": `Run ${name} on GitHub` }, "Run on GitHub")
   const missing = s.missing_here[file], local = missing && el("button", { type: "button", "data-here": file, "aria-label": `Run ${name} here` }, "Run here")
   const text = links && el("textarea", { placeholder: "Paste job links from your sheet, one per line", "aria-label": "Job links" })
   const result = el("p", { role: "status", style: "grid-column: 1 / -1", hidden: true })
   const tell = (t, kind) => { result.hidden = false; result.textContent = t; result.className = kind }
-  go.onclick = async () => {
+  if (go) go.onclick = async () => {
     if (dirty() || unsent) return tell("Save your changes first, or this run will use the old settings.", "bad")
     go.disabled = true; tell("Starting…", "soft")
     try { await call("/api/run", { workflow: file, links: text ? text.value : "" }); tell("Started. It shows under Last runs in a few seconds.", "soft"); setTimeout(loadGithub, 5000) }
@@ -250,7 +252,7 @@ function runRow(file, name, what, links) {
     result.hidden = true
     try { here = await call("/api/here", { workflow: file, links: text ? text.value : "" }); drawHere() } catch (e) { tell(e.message, "bad") }
   }
-  return el("li", {}, el("div", {}, el("b", {}, name), el("br"), note, el("span", { className: "bad", "data-missing": file }),
+  return el("li", {}, el("div", {}, el("b", {}, name), el("br"), note, onGithub && el("span", { className: "bad", "data-missing": file }),
     missing?.length ? el("span", { className: "bad" }, ` To run here, add ${missing.join(", ")} to the .env file.`) : null), el("div", { className: "buttons" }, go, local), text, result)
 }
 function drawGithub() {
@@ -278,12 +280,13 @@ async function loadGithub() {
 
 let here = {}, timer
 function drawHere() {
-  const box = $("here"), name = here.workflow === "find-jobs.yml" ? "Find jobs" : "Prepare application"
+  const box = $("here"), name = { "find-jobs.yml": "Find jobs", "prepare-application.yml": "Prepare application", "find-companies": "Find companies" }[here.workflow]
   for (const b of document.querySelectorAll("[data-here]")) b.disabled = here.running || s.missing_here[b.dataset.here].length > 0
   box.hidden = !here.workflow
   if (here.running) box.replaceChildren(el("p", {}, `${name} is running on this computer: ${here.minutes} min so far. Keep the dashboard open.`),
     el("p", { className: "soft" }, here.log), el("button", { type: "button", className: "left", onclick: stopHere }, "Stop"))
-  else if (here.worked) box.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs")), el("p", { className: "soft" }, here.log))
+  else if (here.worked) box.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs"),
+    here.workflow === "find-companies" && "Click Send to GitHub at the top, so the daily runs read the new companies too."), el("p", { className: "soft" }, here.log))
   else if (here.workflow) box.replaceChildren(el("p", { className: "bad" }, `${name} had a problem on this computer. The full log is in out/run.log.`), el("p", { className: "soft", style: "white-space: pre-line" }, here.log))
   clearTimeout(timer)
   if (here.running) timer = setTimeout(loadHere, 3000)
@@ -292,7 +295,25 @@ async function loadHere() {
   const before = here.running
   try { here = await call("/api/here") } catch (e) { return say(e.message, "bad") }
   drawHere()
-  if (before && !here.running) loadJobs("/api/jobs")
+  if (before && !here.running) {
+    loadJobs("/api/jobs")
+    if (here.workflow === "find-companies" && !dirty()) use(await call("/api/state"))  // new companies: counts, Send to GitHub
+  }
+}
+function addCompany() {
+  const link = el("input", { type: "url", placeholder: "https://job-boards.greenhouse.io/acme/jobs/123" }), go = el("button", { type: "button" }, "Add")
+  const result = el("p", { role: "status", hidden: true })
+  go.onclick = async () => {
+    if (dirty()) { result.hidden = false; result.className = "bad"; result.textContent = "Save your changes first."; return }
+    go.disabled = true
+    try {
+      const r = await call("/api/company", { link: link.value })
+      use(r.state); say(`Added ${r.name}. Click Send to GitHub, so the daily runs read it too.`, "warn")
+    } catch (e) { result.hidden = false; result.className = "bad"; result.textContent = e.message; go.disabled = false }
+  }
+  return el("div", { className: "group", style: "gap: .5rem" }, el("label", { className: "field" }, "Add a company",
+    el("span", { className: "soft" }, "Saw a job somewhere else? Paste its link from Greenhouse, Lever, Ashby, SmartRecruiters or Workday, and every run will check that company too."),
+    el("span", { className: "number", style: "flex-wrap: nowrap" }, link, go)), result)
 }
 async function stopHere() {
   try { await call("/api/stop", {}) } catch (e) { return say(e.message, "bad") }
