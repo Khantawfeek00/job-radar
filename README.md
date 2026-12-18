@@ -113,7 +113,7 @@ sequenceDiagram
     participant Mail as Gmail
 
     rect rgba(130, 170, 255, 0.15)
-        Note over GA,Sheet: Find jobs: 09:00, 14:00, 19:00 IST or by hand
+        Note over GA,Sheet: Find jobs: 09:17, 14:17, 19:17 IST or by hand
         GA->>Repo: read seen, companies
         loop each company, 1 second apart
             GA->>Sites: read public job feed (no key)
@@ -261,7 +261,7 @@ The dashboard edits these files; you can also edit them by hand.
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),
   `workday:<tenant>|<wdN>|<site>` (<tenant>.<wdN>.myworkdayjobs.com/<site>), as `{"name": "Acme", "fails": 0}`.
   A site that fails 3 runs in a row is dropped.
-- Schedule: `.github/workflows/find-jobs.yml` (cron is UTC; 30 3,8,13 = 09:00, 14:00, 19:00 IST). GitHub can start
+- Schedule: `.github/workflows/find-jobs.yml` (cron is UTC; 47 3,8,13 = 09:17, 14:17, 19:17 IST, away from the busy :00 and :30). GitHub can start
   scheduled runs hours late or skip them.
 
 ## Costs and limits

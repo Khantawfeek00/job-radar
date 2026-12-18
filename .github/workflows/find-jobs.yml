@@ -5,7 +5,7 @@ name: Find jobs
 # "Find: ..." ones name their source, which then runs whatever its switch says. A caller can use the output "links" (the best new jobs).
 on:
   schedule:
-    - cron: "30 3,8,13 * * *"   # 09:00, 14:00, 19:00 IST (cron is UTC)
+    - cron: "47 3,8,13 * * *"   # 09:17, 14:17, 19:17 IST (cron is UTC); off :00 and :30, when GitHub is busiest and delays or skips runs
   workflow_dispatch:
     inputs:
       sources:
