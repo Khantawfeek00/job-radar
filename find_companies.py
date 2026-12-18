@@ -1,63 +1,94 @@
-"""Adds Greenhouse companies that hire for your roles in your places to state/companies.json. No key, no AI, no tokens.
+"""Adds companies that hire in your places, whatever the role, to state/companies.json. No key, no AI.
+Checks a public list of about 22,600 career sites on Greenhouse, Lever, Ashby and Workday.
 
-  python find_companies.py        check the whole public list (about 8,300 names, 30 minutes)
-  python find_companies.py 100    check only the first 100, as a quick try
+  python find_companies.py        check every site not checked in the last 7 days; stop it any time,
+                                  the next run goes on where this one stopped
+  python find_companies.py 100    check only 100 of them, as a quick try
 
-Run it on your computer about once a month; the workflows then read the companies it added."""
+out/scan.json keeps the day each site was last checked, so a run only checks what this week has not.
+The dashboard runs it in the background (Workflows, Find companies), on this computer: no GitHub minutes."""
+import datetime as dt
+import itertools
 import re
 import sys
 import time
 import urllib.error
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import common
 import radar
+import sources
 
-LIST = "https://raw.githubusercontent.com/Riley-Dorrington/job-board-aggregator/main/data/greenhouse_companies.json"
+LIST = "https://raw.githubusercontent.com/Riley-Dorrington/job-board-aggregator/main/data/{}_companies.json"
+REF = {"greenhouse": r"[\w-]+", "lever": r"[\w.-]+", "ashby": r"[\w.-]+", "workday": r"[\w.-]+\|wd\d+\|[\w.-]+"}
+SCAN = common.OUT / "scan.json"
+WEEK = 7
 
 
-def check(slug, profile):
-    """"closed" (no such board), "no match", or the company's name if it has a fitting role in your places."""
-    time.sleep(0.5)  # 4 at a time, so about 5 requests a second
-    try:
-        jobs = common.http_json(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")["jobs"]
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return "closed", None
-        raise
-    fits = any(radar.title_ok(j["title"], profile) and
-               radar.place_ok((j.get("location") or {}).get("name"), profile["career_site_locations"]) for j in jobs)
-    if not fits:
-        return "no match", None
-    name = "".join(c for c in jobs[0].get("company_name") or "" if c.isprintable()).strip()  # some hold invisible characters
-    return "match", name or slug
+def sites():
+    """Every site in the public lists, platforms taken in turn so that no platform gets all the requests."""
+    lists = []
+    for name, ref in REF.items():
+        refs = [str(r).lower() if name == "greenhouse" else str(r) for r in common.http_json(LIST.format(name))]
+        lists.append([f"{name}:{r}" for r in dict.fromkeys(refs) if re.fullmatch(ref, r)])
+    return [key for keys in itertools.zip_longest(*lists) for key in keys if key]
+
+
+def hiring(key, profile, today):
+    """Whether the site has a job in your places. Raises if it cannot be read."""
+    time.sleep(0.5)  # 4 at a time, so about 5 requests a second, spread over 4 platforms
+    name, _, ref = key.partition(":")
+    jobs = sources.BOARDS[name].board(ref, ref, profile, today)
+    return any(radar.place_ok(j["location"], profile["career_site_locations"]) for j in jobs)
+
+
+def name_of(key):
+    name, _, ref = key.partition(":")
+    if name == "greenhouse":  # only Greenhouse's feed says the company's own name
+        jobs = common.http_json(f"https://boards-api.greenhouse.io/v1/boards/{ref}/jobs")["jobs"]
+        own = "".join(c for c in (jobs[0].get("company_name") if jobs else "") or "" if c.isprintable()).strip()
+        if own:  # some hold invisible characters
+            return own
+    return re.sub(r"[-_.]+", " ", ref.split("|")[0]).title()
 
 
 def main(limit=None):
     profile = common.load(common.ROOT / "profile.json", None)
     companies = common.load(common.STATE / "companies.json", {})
-    slugs = sorted({s.lower() for s in common.http_json(LIST) if re.fullmatch(r"[\w-]+", str(s))})[:limit]
-    count = {"closed": 0, "no match": 0, "match": 0, "failed": 0}
-    pool = ThreadPoolExecutor(4)
+    checked, today = common.load(SCAN, {}), dt.date.today()
+    known = {key.lower() for key in companies}
+    week_ago = (today - dt.timedelta(days=WEEK)).isoformat()
+    todo = sorted((key for key in sites() if checked.get(key, "") < week_ago), key=lambda k: checked.get(k, ""))[:limit]
+    print(f"{len(todo)} career sites to check; the others were checked in the last {WEEK} days")
+    count, pool = Counter(), ThreadPoolExecutor(4)
+    common.OUT.mkdir(exist_ok=True)
     try:
-        for i, (slug, result) in enumerate([(s, pool.submit(check, s, profile)) for s in slugs], 1):
+        for i, (key, result) in enumerate([(k, pool.submit(hiring, k, profile, today)) for k in todo], 1):
             try:
-                status, name = result.result()
-            except radar.READ_ERRORS as e:
-                if getattr(e, "code", None) in (403, 429):
-                    sys.exit(f"Greenhouse asks to slow down ({e}); try again later")
-                status, name = "failed", None
-                print(f"{slug}: {e}")
+                status = "hiring" if result.result() else "not hiring"
+                if status == "hiring" and key.lower() not in known:
+                    companies[key] = {"name": name_of(key), "fails": 0, "added": today.isoformat()}
+                    known.add(key.lower())
+                    common.save(common.STATE / "companies.json", companies)  # at once: stopping early loses nothing
+                    print(f"added {companies[key]['name']} ({key})")
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429) and not key.startswith("workday:"):  # the whole platform: stop, go on later
+                    sys.exit(f"{key.split(':')[0]} asks to slow down ({e}). Run it again later: it goes on from here")
+                status = "closed" if e.code in (404, 410) else "blocked" if e.code in (403, 429) else "failed"
+            except (OSError, ValueError, KeyError) as e:  # gone wrong this time: checked again next run
+                status = "failed"
+                print(f"{key}: {e}")
             count[status] += 1
-            if name and f"greenhouse:{slug}" not in companies:
-                companies[f"greenhouse:{slug}"] = {"name": name, "fails": 0}
-                common.save(common.STATE / "companies.json", companies)  # at once: stopping early loses nothing
-                print(f"added {name}")
-            if i % 500 == 0:
-                print(f"{i} of {len(slugs)}")
+            if status != "failed":
+                checked[key] = today.isoformat()
+            if i % 100 == 0 or i == len(todo):
+                common.save(SCAN, checked)
+                print(f"{i} of {len(todo)} checked: {dict(count)}")
     finally:
+        common.save(SCAN, checked)
         pool.shutdown(cancel_futures=True)  # Ctrl+C or an error: do not read the rest
-    print(f"checked {len(slugs)}: {count}; {len(companies)} companies on your list")
+    print(f"done: {count['hiring']} hiring in your places; {len(companies)} companies on your list")
 
 
 if __name__ == "__main__":

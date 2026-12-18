@@ -26,7 +26,7 @@ permissions:
 jobs:
   find:
     runs-on: ubuntu-latest
-    timeout-minutes: 20          # about 1 second per career site; the list grows over time
+    timeout-minutes: 45          # about 1 second per career site; find_companies.py grows the list to several hundred
     concurrency:
       group: job-radar           # one at a time, whoever started it, so state/ never conflicts
       cancel-in-progress: false

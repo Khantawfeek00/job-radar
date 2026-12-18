@@ -2,7 +2,7 @@
 
 Edits toggles.json, profile.json and resume/resume.json. Save also commits and pushes them, because the scheduled runs on
 GitHub read them from there. Starting workflows on GitHub and showing their runs needs the GitHub CLI (gh), signed in.
-Runs can also start here: python radar.py in the background, log in out/run.log.
+Runs can also start here: python radar.py or find_companies.py in the background, log in out/run.log.
 """
 import hashlib
 import json
@@ -17,6 +17,7 @@ import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import common
+import find_companies
 import radar
 import shortlist
 import sources
@@ -32,7 +33,9 @@ NUMBERS = {"max_years": (0, 40), "career_site_days": (1, 45)}  # 45: radar.SEEN_
 WORKFLOWS = {"find-jobs.yml": ["SHEET_WEBHOOK_URL", "SHEET_TOKEN"],
              "prepare-application.yml": ["GEMINI_API_KEY", "GMAIL_USER", "GMAIL_APP_PASSWORD"]}
 WORKFLOWS["find-and-prepare.yml"] = [s for needs in WORKFLOWS.values() for s in needs]
-HERE = {"find-jobs.yml": ["find", "--dry-run"], "prepare-application.yml": ["prepare"]}  # the same on this computer
+# the same on this computer; Find companies runs only here, to spare GitHub minutes
+HERE = {"find-jobs.yml": ["radar.py", "find", "--dry-run"], "prepare-application.yml": ["radar.py", "prepare"],
+        "find-companies": ["find_companies.py"]}
 LOCK = threading.Lock()
 RUN = {}  # the last run on this computer: process, workflow, started
 
@@ -145,7 +148,7 @@ def unsent():
 def state():
     settings = read()
     companies = [key.split(":")[0] for key in common.load(common.STATE / "companies.json", {})]
-    missing = {w: [k for k in WORKFLOWS[w] if args[0] == "prepare" and not os.environ.get(k)] for w, args in HERE.items()}
+    missing = {w: [k for k in WORKFLOWS.get(w, []) if "prepare" in args and not os.environ.get(k)] for w, args in HERE.items()}
     return settings | {"version": version(settings), "unsent": unsent(), "missing_here": missing, "sources": [
         {"name": name, "companies": companies.count(name) if name in sources.BOARDS else None} for name in
         sorted(sources.ALL, key=lambda n: (n not in sources.BOARDS, -companies.count(n)))]}
@@ -192,7 +195,7 @@ def start_here(workflow, links):
         common.OUT.mkdir(exist_ok=True)
         with open(common.OUT / "run.log", "w", encoding="utf-8") as log:
             RUN.update(workflow=workflow, started=time.time(), process=subprocess.Popen(
-                [sys.executable, "-u", "radar.py", *args], cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=log,
+                [sys.executable, "-u", *args], cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=log,
                 stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"}))
 
 
@@ -234,6 +237,26 @@ def jobs():
             "why": j["unscored"] if "unscored" in j else "; ".join(score["knockouts"]) or (
                 "Missing: " + ", ".join(score["missing"]) if score["missing"] else "")})
     return out
+
+
+def add_company(link):
+    """The career site behind a job or careers link, added to the list once its jobs can be read."""
+    key = sources.company_key(link.strip())
+    if not key:
+        raise Refused("Paste a job link or careers page from Greenhouse, Lever, Ashby, SmartRecruiters or Workday.")
+    with LOCK:
+        companies = common.load(common.STATE / "companies.json", {})
+        if key.lower() in (k.lower() for k in companies):
+            raise Refused("This company is already on your list.")
+        name, _, ref = key.partition(":")
+        try:
+            sources.BOARDS[name].board(ref, ref, common.load(FILES["profile"], {}), dt.date.today())
+            title = find_companies.name_of(key)
+        except (OSError, ValueError, KeyError) as e:
+            raise Refused(f"Could not read this company's jobs ({e}). Check the link.")
+        companies[key] = {"name": title, "fails": 0, "added": dt.date.today().isoformat()}
+        common.save(common.STATE / "companies.json", companies)
+    return title
 
 
 def newest():
@@ -309,6 +332,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/stop":
                 stop_here()
                 self.reply({})
+            elif self.path == "/api/company":
+                name = add_company(body.get("link", ""))
+                self.reply({"name": name, "state": state()})
             elif self.path == "/api/newest":
                 newest()
                 self.reply(jobs())
