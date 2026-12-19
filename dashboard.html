@@ -325,8 +325,9 @@ async function stopHere() {
 
 // ---------- jobs ----------
 let jobs, jobsError = "", sort = { key: "score", down: true }
-const ANY = { text: "", band: "", place: "", company: "", via: "", days: "" }
-let want = { ...ANY }
+const ANY = { text: "", band: "", place: "", company: "", via: "", by: "posted", from: "", to: "" }
+const today = () => new Date().toLocaleDateString("sv")  // sv: 2026-12-31, in this computer's time zone
+let want = { ...ANY, from: today(), to: today() }
 const BANDS = { High: ["High"], "High or medium": ["High", "Medium"], Low: ["Low"], "No score": ["No score"] }
 const COLUMNS = [["score", "Match", true], ["title", "Job"], ["company", "Company"], ["location", "Location"], ["posted", "Posted", true], ["found", "Found", true]]
 // one filter entry per city, although sites write both names
@@ -338,9 +339,10 @@ function places(job) {
 }
 const upper = (t) => t[0].toUpperCase() + t.slice(1)
 function shown() {
-  const words = want.text.toLowerCase().split(/\s+/).filter(Boolean), since = new Date(Date.now() - want.days * 864e5).toLocaleDateString("sv")  // sv: 2026-12-31
+  const words = want.text.toLowerCase().split(/\s+/).filter(Boolean), day = (j) => j[want.by]  // null: date not known
   const list = jobs.filter((j) => words.every((w) => `${j.title} ${j.company} ${j.location} ${j.why}`.toLowerCase().includes(w)) && (!want.band || BANDS[want.band].includes(j.band)) &&
-    (!want.place || places(j).includes(want.place)) && (!want.company || j.company === want.company) && (!want.via || j.via === want.via) && (!want.days || j.posted >= since))
+    (!want.place || places(j).includes(want.place)) && (!want.company || j.company === want.company) && (!want.via || j.via === want.via) &&
+    (!want.from || (day(j) != null && day(j) >= want.from)) && (!want.to || (day(j) != null && day(j) <= want.to)))
   const { key, down } = sort
   return list.sort((a, b) => {
     const x = a[key], y = b[key]
@@ -364,6 +366,9 @@ function drawJobs() {
     return el("label", { className: "field" }, label, box)
   }
   const same = (list) => list.map((v) => [v, v])
+  const field = (label, input, key) => { input.value = want[key]; input.oninput = () => { want[key] = input.value; fill() }; return el("label", { className: "field" }, label, input) }
+  const dates = [field("Date", el("select", {}, el("option", { value: "posted" }, "Posted"), el("option", { value: "found" }, "Found")), "by"),
+    field("From", el("input", { type: "date" }), "from"), field("To", el("input", { type: "date" }), "to")]
   const search = el("input", { type: "search", value: want.text, placeholder: "Title or skill" })
   search.oninput = () => { want.text = search.value; fill() }
   const heads = COLUMNS.map(([key, label, down]) => {
@@ -376,7 +381,7 @@ function drawJobs() {
     for (const th of heads) th.dataset.key === sort.key ? th.setAttribute("aria-sort", sort.down ? "descending" : "ascending") : th.removeAttribute("aria-sort")
     const list = shown()
     count.textContent = list.length ? `${list.length} of ${jobs.length} jobs` : "No job fits these filters."
-    clear.hidden = Object.values(want).every((v) => !v)
+    clear.hidden = Object.keys(ANY).every((k) => want[k] === ANY[k])
     rows.replaceChildren(...list.map((j) => el("tr", {},
       el("td", {}, el("b", {}, j.score ?? "–"), " ", el("span", { className: "soft" }, j.band)),
       el("td", {}, j.url ? el("a", { href: j.url, target: "_blank", rel: "noopener noreferrer" }, j.title) : j.title, j.why && el("div", { className: "soft" }, upper(j.why))),
@@ -387,7 +392,7 @@ function drawJobs() {
   page.replaceChildren(top, el("div", { className: "group" },
     el("div", { className: "filters" }, el("label", { className: "field" }, "Search", search), pick("Match", "band", same(Object.keys(BANDS))),
       pick("Location", "place", uniq(jobs.flatMap(places)).map((p) => [p, p === "other" ? "Other places" : upper(p)])), pick("Company", "company", same(uniq(jobs.map((j) => j.company)))),
-      pick("Source", "via", same(uniq(jobs.map((j) => j.via)))), pick("Posted", "days", [["3", "Last 3 days"], ["7", "Last 7 days"], ["14", "Last 14 days"]])),
+      pick("Source", "via", same(uniq(jobs.map((j) => j.via)))), dates),
     el("div", { className: "number" }, count, clear), el("table", {}, el("thead", {}, el("tr", {}, heads)), rows)))
   fill()
 }
