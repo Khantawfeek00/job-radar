@@ -220,13 +220,15 @@ function drawWorkflows() {
       companies == null && el("span", { className: "bad", "data-key": name })), on))
   })
   $("page-workflows").replaceChildren(
-    group("Where to look for jobs", "Sources that are on run by themselves at about 9:17 AM, 2:17 PM and 7:17 PM India time. GitHub can start them late.", el("ul", { className: "rows" }, rows), addCompany()),
+    group("Where to look for jobs", "Sources that are on run by themselves at about 9:17 AM, 2:17 PM and 7:17 PM India time. GitHub can start them late." +
+      (s.company_list ? ` Company list v${s.company_list.version}, made ${s.company_list.date}: ${s.company_list.companies} companies (${s.company_list.added} added, ${s.company_list.removed} removed).` : ""),
+      el("ul", { className: "rows" }, rows), addCompany()),
     group("Run now", "On GitHub, new jobs go to your Google Sheet and your computer can be off. Here, Find jobs only fills the Jobs page: nothing is sent.",
       el("ul", { className: "rows" },
         runRow("find-jobs.yml", "Find jobs", "Looks for new matching jobs. Takes about 8 minutes."),
         runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
         runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones. GitHub only."),
-        runRow("find-companies", "Find companies", "Checks about 22,600 companies on Greenhouse, Lever, Ashby and Workday and adds those hiring in your places. This computer only, about 3 hours the first time. Stop any time: it goes on where it stopped, and skips companies checked in the last 7 days.")),
+        runRow("find-companies", "Find companies", "Checks about 22,600 companies on Greenhouse, Lever, Ashby and Workday. Adds those hiring in your places and removes those that stopped, then sends the new company list to GitHub. This computer only, about 3 hours the first time. Stop any time: it goes on where it stopped. Companies not hiring in your places are checked again only after 30 days, closed ones after 90.")),
       el("div", { id: "here", className: "group", role: "status", style: "gap: .5rem", hidden: true })),
     group("Last runs on GitHub", null, el("div", { id: "runs" })))
   drawGithub(); drawHere()
@@ -286,16 +288,17 @@ function drawHere() {
   if (here.running) box.replaceChildren(el("p", {}, `${name} is running on this computer: ${here.minutes} min so far. Keep the dashboard open.`),
     el("p", { className: "soft" }, here.log), el("button", { type: "button", className: "left", onclick: stopHere }, "Stop"))
   else if (here.worked) box.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs"),
-    here.workflow === "find-companies" && "Click Send to GitHub at the top, so the daily runs read the new companies too."), el("p", { className: "soft" }, here.log))
+    here.workflow === "find-companies" && (here.sent == null ? "Sending the company list to GitHub…" : here.sent ? "" : "The company list is on GitHub: the next run reads it.")),
+    here.workflow === "find-companies" && here.sent && el("p", { className: "bad" }, `Not sent to GitHub: ${here.sent} Click Send to GitHub at the top to try again.`), el("p", { className: "soft" }, here.log))
   else if (here.workflow) box.replaceChildren(el("p", { className: "bad" }, `${name} had a problem on this computer. The full log is in out/run.log.`), el("p", { className: "soft", style: "white-space: pre-line" }, here.log))
   clearTimeout(timer)
-  if (here.running) timer = setTimeout(loadHere, 3000)
+  if (here.running || (here.worked && here.workflow === "find-companies" && here.sent == null)) timer = setTimeout(loadHere, 3000)
 }
 async function loadHere() {
-  const before = here.running
+  const before = here.running || here.sent == null
   try { here = await call("/api/here") } catch (e) { return say(e.message, "bad") }
   drawHere()
-  if (before && !here.running) {
+  if (before && !here.running && !(here.workflow === "find-companies" && here.worked && here.sent == null)) {
     loadJobs("/api/jobs")
     if (here.workflow === "find-companies" && !dirty()) use(await call("/api/state"))  // new companies: counts, Send to GitHub
   }

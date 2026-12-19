@@ -94,14 +94,15 @@ class RadarTest(unittest.TestCase):
             [job] = linkedin_jobs.search(PROFILE | {"search_terms": ["java"]})
         self.assertEqual((job["url"], job["via"]), ("https://in.linkedin.com/jobs/view/1", "LinkedIn"))
 
-    def test_find_companies_adds_those_hiring_in_your_places_and_goes_on_next_time(self):
+    def test_find_companies_keeps_the_list_to_those_hiring_in_your_places(self):
         gh = lambda title, place: {"title": title, "location": {"name": place}, "company_name": "\u200bFit Ltd ",
                                    "absolute_url": "https://x/1", "id": 1}
         lever = lambda place: {"text": "Accountant", "categories": {"location": place}, "createdAt": 0, "hostedUrl": "https://x/2"}
-        lists = {"greenhouse": ["fit", "Fit", "known", "abroad", "gone", "busy", "bad/../slug"], "lever": ["acme-labs", "far"],
+        lists = {"greenhouse": ["fit", "Fit", "known", "abroad", "gone", "busy", "bad/../slug"], "lever": ["acme-labs", "far", "quiet"],
                  "ashby": [], "workday": ["bad"]}
         boards = {"fit": [gh("Accountant", "Paris"), gh("Accountant", "Pune, India")], "known": [gh("Java Developer", "Pune")],
-                  "abroad": [gh("Java Developer", "Remote - US")], "acme-labs": [lever("India")], "far": [lever("Berlin")]}
+                  "abroad": [gh("Java Developer", "Remote - US")], "acme-labs": [lever("India")], "far": [lever("Berlin")],
+                  "quiet": [lever("Berlin")]}
 
         def fake(url):
             platform = next((p for p in lists if url == find_companies.LIST.format(p)), None)
@@ -115,20 +116,27 @@ class RadarTest(unittest.TestCase):
             return {"jobs": boards[slug]} if "greenhouse" in url else boards[slug]
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(common, "STATE", Path(tmp)), \
                 mock.patch.object(find_companies, "SCAN", Path(tmp) / "scan.json"), mock.patch.object(common, "OUT", Path(tmp)), \
+                mock.patch.object(find_companies, "VERSIONS", Path(tmp) / "versions.json"), \
                 mock.patch.object(find_companies.time, "sleep"), mock.patch.object(common, "http_json", side_effect=fake) as http:
-            (Path(tmp) / "companies.json").write_text('{"greenhouse:known": {"name": "Mine", "fails": 1}}')
+            (Path(tmp) / "companies.json").write_text(json.dumps({"greenhouse:known": {"name": "Mine", "fails": 1},
+                                                                  "lever:Quiet": {"name": "Quiet", "fails": 0},   # stopped hiring here
+                                                                  "greenhouse:gone": {"name": "Gone", "fails": 0},
+                                                                  "smartrecruiters:x": {"name": "X", "fails": 0}}))  # on no list
             find_companies.main()
             saved = json.loads((Path(tmp) / "companies.json").read_text())
             checked = json.loads((Path(tmp) / "scan.json").read_text())
             http.reset_mock()
-            find_companies.main()                               # the same week: only what failed
+            find_companies.main()                               # the same week: only what failed, no new version
             asked = [c.args[0] for c in http.call_args_list if "githubusercontent" not in c.args[0]]
+            versions = json.loads((Path(tmp) / "versions.json").read_text())
         today = dt.date.today().isoformat()
-        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1},
+        self.assertEqual(versions, [{"version": 1, "date": today, "companies": 4, "added": 2, "removed": 2}])
+        self.assertEqual(checked["lever:quiet"], {"day": today, "status": "not hiring"})
+        self.assertEqual(saved, {"greenhouse:known": {"name": "Mine", "fails": 1}, "smartrecruiters:x": {"name": "X", "fails": 0},
                                  "greenhouse:fit": {"name": "Fit Ltd", "fails": 0, "added": today},
                                  "lever:acme-labs": {"name": "Acme Labs", "fails": 0, "added": today}})
         self.assertEqual(sorted(checked), ["greenhouse:abroad", "greenhouse:fit", "greenhouse:gone", "greenhouse:known",
-                                           "lever:acme-labs", "lever:far"])  # not the bad names, nor busy
+                                           "lever:acme-labs", "lever:far", "lever:quiet"])  # not the bad names, nor busy
         self.assertEqual(asked, ["https://boards-api.greenhouse.io/v1/boards/busy/jobs"])
 
     def test_linkedin_posts(self):

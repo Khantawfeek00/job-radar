@@ -27,7 +27,8 @@ PORT = 8790
 FILES = {"toggles": common.ROOT / "toggles.json", "profile": common.ROOT / "profile.json",
          "resume": common.ROOT / "resume" / "resume.json"}
 # companies.json too: find_companies.py adds to it on this computer
-SENT = ["toggles.json", "profile.json", "resume/resume.json", "state/companies.json"]
+COMPANIES = ["state/companies.json", "state/company_versions.json"]
+SENT = ["toggles.json", "profile.json", "resume/resume.json", *COMPANIES]
 LISTS = {"title_include": "titles to look for", "title_exclude": "titles to skip", "career_site_locations": "cities"}
 NUMBERS = {"max_years": (0, 40), "career_site_days": (1, 45)}  # 45: radar.SEEN_DAYS, older jobs would be listed again
 WORKFLOWS = {"find-jobs.yml": ["SHEET_WEBHOOK_URL", "SHEET_TOKEN"],
@@ -124,12 +125,14 @@ def run(*args):
     return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr or r.stdout).strip()
 
 
-def send():
+def send(files=SENT, message="dashboard: update settings"):
     _, branch = run("git", "branch", "--show-current")
     if branch != "main":
         return f"This folder is on the branch {branch or '(none)'}, and the scheduled runs use main."
-    if not run("git", "diff", "--quiet", "HEAD", "--", *SENT)[0]:
-        ok, out = run("git", "commit", "-m", "dashboard: update settings", "--", *SENT)
+    files = [f for f in files if (common.ROOT / f).exists()]
+    run("git", "add", "--", *files)  # company_versions.json is new after the first scan
+    if not run("git", "diff", "--quiet", "HEAD", "--", *files)[0]:
+        ok, out = run("git", "commit", "-m", message, "--", *files)
         if not ok:
             return out
     ok, out = run("git", "pull", "--rebase")  # the runs commit state/ to main, so it has often moved
@@ -149,7 +152,8 @@ def state():
     settings = read()
     companies = [key.split(":")[0] for key in common.load(common.STATE / "companies.json", {})]
     missing = {w: [k for k in WORKFLOWS.get(w, []) if "prepare" in args and not os.environ.get(k)] for w, args in HERE.items()}
-    return settings | {"version": version(settings), "unsent": unsent(), "missing_here": missing, "sources": [
+    return settings | {"version": version(settings), "unsent": unsent(), "missing_here": missing,
+                       "company_list": (common.load(find_companies.VERSIONS, []) or [None])[-1], "sources": [
         {"name": name, "companies": companies.count(name) if name in sources.BOARDS else None} for name in
         sorted(sources.ALL, key=lambda n: (n not in sources.BOARDS, -companies.count(n)))]}
 
@@ -197,6 +201,17 @@ def start_here(workflow, links):
             RUN.update(workflow=workflow, started=time.time(), process=subprocess.Popen(
                 [sys.executable, "-u", *args], cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=log,
                 stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"}))
+        if workflow == "find-companies":
+            threading.Thread(target=send_when_done, args=(RUN["process"],), daemon=True).start()
+
+
+def send_when_done(process):
+    """A finished company scan goes to GitHub by itself, so the daily runs read the newest company list."""
+    if process.wait() == 0:  # not when stopped or failed: then Send to GitHub sends what it added so far
+        with LOCK:
+            if RUN.get("process") is process:
+                number = len(common.load(find_companies.VERSIONS, []))
+                RUN["sent"] = send(COMPANIES, f"find companies: company list v{number}")
 
 
 def here():
@@ -206,7 +221,7 @@ def here():
         return {}
     code = last["process"].poll()
     lines = (common.OUT / "run.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()
-    return {"workflow": last["workflow"], "running": code is None, "worked": code == 0, "minutes": int((time.time() - last["started"]) // 60),
+    return {"workflow": last["workflow"], "running": code is None, "worked": code == 0, "minutes": int((time.time() - last["started"]) // 60), "sent": last.get("sent"),
             "log": "\n".join(lines[-1:] if code in (None, 0) else lines[-5:])}
 
 
