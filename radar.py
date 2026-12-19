@@ -64,12 +64,13 @@ def prune_seen(seen, today):
 # ---------- gather ----------
 def read_companies(name, profile, companies, today):
     """Every job of every listed company on this platform. One bad company never stops the run."""
-    print(f"{name}: reading {sum(key.startswith(name + ':') for key in companies)} companies")
+    keys = [key for key in sorted(companies) if key.startswith(name + ":")]
+    print(f"{name}: reading {len(keys)} companies")
     jobs = []
-    for key, c in sorted(companies.items()):
-        ats, _, ref = key.partition(":")
-        if ats != name:
-            continue
+    for i, key in enumerate(keys, 1):
+        c, ref = companies[key], key.partition(":")[2]
+        if i % 20 == 0:  # shows the run is alive, in the dashboard and in the Actions log
+            print(f"{name}: {i} of {len(keys)} companies read, {len(jobs)} listings so far")
         try:
             jobs += sources.BOARDS[name].board(ref, c["name"], profile, today)
             c["fails"] = 0

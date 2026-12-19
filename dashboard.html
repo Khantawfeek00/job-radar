@@ -96,6 +96,8 @@ th[aria-sort] button { color: var(--ink); }
 th[aria-sort=ascending] button::after { content: " ↑"; } th[aria-sort=descending] button::after { content: " ↓"; }
 td:first-child, .time, .via { white-space: nowrap; }
 td .soft { font-size: .9375rem; }
+.terminal { margin: 0; max-height: 22rem; overflow: auto; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .375rem;
+  background: var(--bar); font: .8125rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .time { font-variant-numeric: tabular-nums; }
 @media (max-width: 48rem) {
   table, tbody, tr, td { display: block; } thead tr { display: flex; flex-wrap: wrap; } thead { display: block; }
@@ -229,7 +231,7 @@ function drawWorkflows() {
         runRow("prepare-application.yml", "Prepare application", "Emails you a tailored resume for each job link. It never applies for you.", true),
         runRow("find-and-prepare.yml", "Find and prepare", "Finds jobs, then emails you resumes for the best new ones. GitHub only."),
         runRow("find-companies", "Find companies", "Checks about 22,600 companies on Greenhouse, Lever, Ashby and Workday. Adds those hiring in your places and removes those that stopped, then sends the new company list to GitHub. This computer only, about 3 hours the first time. Stop any time: it goes on where it stopped. Companies not hiring in your places are checked again only after 30 days, closed ones after 90.")),
-      el("div", { id: "here", className: "group", role: "status", style: "gap: .5rem", hidden: true })),
+      el("div", { id: "here", className: "group", style: "gap: .5rem", hidden: true })),
     group("Last runs on GitHub", null, el("div", { id: "runs" })))
   drawGithub(); drawHere()
 }
@@ -281,18 +283,23 @@ async function loadGithub() {
 }
 
 let here = {}, timer
+// kept across redraws, so its scroll position and any selected text survive each update
+const said = el("div", { className: "group", role: "status", style: "gap: .5rem" }), term = el("pre", { className: "terminal", tabIndex: 0, "aria-label": "Output of the run" })
 function drawHere() {
   const box = $("here"), name = { "find-jobs.yml": "Find jobs", "prepare-application.yml": "Prepare application", "find-companies": "Find companies" }[here.workflow]
   for (const b of document.querySelectorAll("[data-here]")) b.disabled = here.running || s.missing_here[b.dataset.here].length > 0
   box.hidden = !here.workflow
-  if (here.running) box.replaceChildren(el("p", {}, `${name} is running on this computer: ${here.minutes} min so far. Keep the dashboard open.`),
-    el("p", { className: "soft" }, here.log), el("button", { type: "button", className: "left", onclick: stopHere }, "Stop"))
-  else if (here.worked) box.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs"),
+  if (!box.contains(term)) box.replaceChildren(said, term)
+  if (here.running) said.replaceChildren(el("p", {}, `${name} is running on this computer: ${here.minutes} min so far. Keep the dashboard open.`),
+    el("button", { type: "button", className: "left", onclick: stopHere }, "Stop"))
+  else if (here.worked) said.replaceChildren(el("p", {}, `${name} finished on this computer. `, here.workflow === "find-jobs.yml" && el("a", { href: "#jobs" }, "See the jobs"),
     here.workflow === "find-companies" && (here.sent == null ? "Sending the company list to GitHub…" : here.sent ? "" : "The company list is on GitHub: the next run reads it.")),
-    here.workflow === "find-companies" && here.sent && el("p", { className: "bad" }, `Not sent to GitHub: ${here.sent} Click Send to GitHub at the top to try again.`), el("p", { className: "soft" }, here.log))
-  else if (here.workflow) box.replaceChildren(el("p", { className: "bad" }, `${name} had a problem on this computer. The full log is in out/run.log.`), el("p", { className: "soft", style: "white-space: pre-line" }, here.log))
+    here.workflow === "find-companies" && here.sent && el("p", { className: "bad" }, `Not sent to GitHub: ${here.sent} Click Send to GitHub at the top to try again.`))
+  else if (here.workflow) said.replaceChildren(el("p", { className: "bad" }, `${name} had a problem on this computer. The last lines below say why; the full log is in out/run.log.`))
+  const atEnd = term.scrollHeight - term.scrollTop - term.clientHeight < 40, text = here.workflow ? `> ${here.command}\n${here.output || "Starting…"}` : ""
+  if (term.textContent !== text) { term.textContent = text; if (atEnd) term.scrollTop = term.scrollHeight }  // follow new lines unless you scrolled up
   clearTimeout(timer)
-  if (here.running || (here.worked && here.workflow === "find-companies" && here.sent == null)) timer = setTimeout(loadHere, 3000)
+  if (here.running || (here.worked && here.workflow === "find-companies" && here.sent == null)) timer = setTimeout(loadHere, 2000)
 }
 async function loadHere() {
   const before = here.running || here.sent == null

@@ -145,6 +145,7 @@ class DashboardTest(unittest.TestCase):
                 dashboard.start_here("find-jobs.yml", "")
             (Path(tmp) / "run.log").write_text("lever: 3 listings\nsources that failed:\n  ashby: gone")
             self.assertEqual((dashboard.here()["running"], dashboard.here()["log"]), (True, "  ashby: gone"))
+            self.assertEqual((dashboard.here()["command"], dashboard.here()["output"].count("\n")), ("python radar.py find --dry-run", 2))
             popen.return_value.poll.return_value = 1
             self.assertEqual((dashboard.here()["worked"], "that failed" in dashboard.here()["log"]), (False, True))
             popen.return_value.poll.return_value = None

@@ -198,7 +198,7 @@ def start_here(workflow, links):
             raise Refused("A run is already going on this computer. Wait for it or stop it.")
         common.OUT.mkdir(exist_ok=True)
         with open(common.OUT / "run.log", "w", encoding="utf-8") as log:
-            RUN.update(workflow=workflow, started=time.time(), process=subprocess.Popen(
+            RUN.update(workflow=workflow, started=time.time(), command=" ".join(["python", *args]), process=subprocess.Popen(
                 [sys.executable, "-u", *args], cwd=common.ROOT, stdin=subprocess.DEVNULL, stdout=log,
                 stderr=subprocess.STDOUT, env=os.environ | {"PYTHONIOENCODING": "utf-8"}))
         if workflow == "find-companies":
@@ -222,7 +222,8 @@ def here():
     code = last["process"].poll()
     lines = (common.OUT / "run.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()
     return {"workflow": last["workflow"], "running": code is None, "worked": code == 0, "minutes": int((time.time() - last["started"]) // 60), "sent": last.get("sent"),
-            "log": "\n".join(lines[-1:] if code in (None, 0) else lines[-5:])}
+            "log": "\n".join(lines[-1:] if code in (None, 0) else lines[-5:]), "command": last["command"],
+            "output": "\n".join(lines[-300:])}  # the live terminal on the page
 
 
 def stop_here():
