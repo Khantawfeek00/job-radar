@@ -256,10 +256,13 @@ The dashboard edits these files; you can also edit them by hand.
 - Roles, locations, thresholds, `max_years`, `career_site_days`, `career_site_locations`, `blocked_sources`:
   `profile.json`. Each extra search term costs 1 more SerpApi search per run of a source that uses it.
 - Companies: `state/companies.json`. **Find companies** in the dashboard (or `python find_companies.py`) checks a public list
-  of about 22,600 career sites on Greenhouse, Lever, Ashby and Workday, and adds those with any job in your places. It runs on
-  your computer, not GitHub: free, no key, about 3 hours the first time. You can stop it any time; `out/scan.json` keeps the
-  day each site was checked, so the next run goes on from there and skips sites checked in the last 7 days. Run it about
-  once a week, then click **Send to GitHub**. Most Workday sites block scripts and are skipped.
+  of about 22,600 career sites on Greenhouse, Lever, Ashby and Workday. It adds those with any job in your places and removes
+  those that no longer have one, so the daily runs read only companies hiring in your places. It runs on your computer, not
+  GitHub: free, no key, about 3 hours the first time. Each run that changes the list makes a new version (v1, v2, ... in
+  `state/company_versions.json`) and the dashboard sends it to GitHub by itself. You can stop it any time; `out/scan.json`
+  keeps when each site was checked, so the next run goes on from there. Sites hiring in your places are checked again after
+  7 days, others after 30, closed ones after 90. Run it about once a week. Most Workday sites block scripts and are skipped.
+  Companies on no public list (SmartRecruiters, added by hand) are never removed.
   To add one company, paste a job link under **Add a company** in the dashboard, or add it by hand with the key from its apply link: `greenhouse:<slug>`
   (boards.greenhouse.io/<slug>), `lever:<slug>` (jobs.lever.co/<slug>), `ashby:<slug>` (jobs.ashbyhq.com/<slug>),
   `smartrecruiters:<company>` (jobs.smartrecruiters.com/<company>),

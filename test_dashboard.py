@@ -88,6 +88,16 @@ class DashboardTest(unittest.TestCase):
                     dashboard.save(new | {"profile": new["profile"] | {"career_site_locations": []}}, dashboard.version(dashboard.read()))
                 self.assertEqual(files["profile"].read_text(encoding="utf-8"), before)
 
+                (here / "state" / "company_versions.json").write_text("[]")  # new: a finished scan sends it by itself
+                popen = mock.Mock(**{"wait.return_value": 0})
+                with mock.patch.dict(dashboard.RUN, process=popen), \
+                        mock.patch.object(dashboard.find_companies, "VERSIONS", here / "state" / "company_versions.json"):
+                    dashboard.send_when_done(popen)
+                    self.assertEqual(dashboard.RUN["sent"], "")
+                git(runner, "pull", "-q")
+                self.assertEqual((runner / "state" / "company_versions.json").read_text(), "[]")
+                self.assertIn("company list v0", git(runner, "log", "-1", "--format=%s"))
+
                 git(here, "checkout", "-q", "-b", "other")
                 new["toggles"]["lever"] = False
                 self.assertIn("branch other", dashboard.save(new, dashboard.version(dashboard.read())))
