@@ -20,7 +20,7 @@
   "name": "Kong"
  },
  "ashby:notion": {
-  "fails": 1,
+  "fails": 0,
   "name": "Notion"
  },
  "ashby:openai": {
