@@ -483,10 +483,6 @@
   "fails": 0,
   "name": "NICE"
  },
- "greenhouse:nirmata": {
-  "fails": 2,
-  "name": "Nirmata"
- },
  "greenhouse:observeai": {
   "fails": 0,
   "name": "Observe.AI"
